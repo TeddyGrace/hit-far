@@ -40,6 +40,15 @@ def test_owner_is_created_from_app_password_and_claims_old_rows(client):
         assert set(db.scalars(select(RecordingSession.user_id)).all()) == {owner.id}
 
 
+def test_owner_password_reset_from_env(client):
+    s = auth.get_settings()
+    with get_sessionmaker()() as db:
+        auth.bootstrap_users(db, s.model_copy(update={"owner_password_reset": "short"}))  # ignored
+        assert _login(client, "owner", "short").status_code == 401
+        auth.bootstrap_users(db, s.model_copy(update={"owner_password_reset": "recovered-pw"}))
+    assert _login(client, "owner", "recovered-pw").status_code == 200
+
+
 def test_login_logout_and_cli(client, monkeypatch):
     _add_user(monkeypatch, "Alice", "alice-password")
     assert _login(client, "alice", "nope-nope").status_code == 401

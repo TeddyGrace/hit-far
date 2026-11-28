@@ -92,6 +92,7 @@ python -m app.users delete alice   # refused while alice still owns sessions
 ```
 
 - **First start:** when no users exist yet, the API creates `OWNER_USERNAME` (default `owner`) with `APP_PASSWORD` and gives it every existing session and outcome model. After that, `APP_PASSWORD` is not used; change the password with `passwd`.
+- **Locked out of the owner account:** set `OWNER_PASSWORD_RESET` (8+ characters) on the API service. Each start then sets the first user's password to it and logs that user's username. Log in, then delete the variable.
 - **What is private:** each user sees only their own sessions, videos, swings, outcome tags, diagnoses and outcome models. Outcome models are trained per golfer, never on pooled swings, because each golfer's faults are their own.
 - **What is shared:** the pose, event and club models learn from everyone's swings, so more golfers means more training data for them. Anyone can see and promote the shared models.
 - **Handedness** is still one setting (`GOLFER_HANDEDNESS`) for the whole deployment.

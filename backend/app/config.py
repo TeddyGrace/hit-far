@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     # APP_PASSWORD is not used. Admins add users on the web app's Users page (or `python -m app.users`).
     app_password: str = "changeme"
     owner_username: str = "owner"
+    # Account recovery: when set, every API start sets the owner's (the first user's) password to this.
+    # Set it, wait for the redeploy, log in, then delete the variable.
+    owner_password_reset: str | None = None
     secret_key: str = "dev-secret-change-me"
     session_max_age_s: int = 60 * 60 * 24 * 30
     cookie_secure: bool = False

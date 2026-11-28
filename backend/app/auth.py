@@ -120,6 +120,14 @@ def bootstrap_users(db: Session, s: Settings) -> None:
         log.info("created user %r from APP_PASSWORD", first.username)
     elif db.scalar(select(User.id).where(User.is_admin).limit(1)) is None:
         first.is_admin = True  # nobody could manage users otherwise
+    if s.owner_password_reset:
+        if problem := password_problem(s.owner_password_reset):
+            log.error("OWNER_PASSWORD_RESET ignored: %s", problem)
+        else:
+            first.password_hash = hash_password(s.owner_password_reset)
+            first.is_admin = True
+            log.warning("reset the password of owner %r from OWNER_PASSWORD_RESET; delete that variable now",
+                        first.username)
     db.execute(update(RecordingSession).where(RecordingSession.user_id.is_(None)).values(user_id=first.id))
     db.execute(update(Dataset).where(Dataset.user_id.is_(None), Dataset.task == "outcome").values(user_id=first.id))
     db.execute(update(Model).where(Model.user_id.is_(None), Model.task.startswith("outcome_"))
