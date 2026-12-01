@@ -80,6 +80,22 @@ class Settings(BaseSettings):
     # Unreviewed swings aren't training data, so new swings alone don't trigger it.
     events_retrain_every: int = 3
 
+    # Auto-accept (review). When a swing finishes processing, model results the models are sure of
+    # are accepted without a human look ("auto-accepted, tap to fix"); the rest go on the Review page.
+    # An event is accepted at or above this confidence (all 8 must be, for the swing's events).
+    auto_accept_event_conf: float = 0.6
+    # A shaft check (the shaft at each event frame) is accepted at or above this track confidence,
+    # and, when the club detector is active, only if the line tracker agrees within this many degrees.
+    auto_accept_club_conf: float = 0.8
+    auto_accept_club_agree_deg: float = 6.0
+    # Training weight of auto-accepted data (oversampling factor). Your own checks weigh 20 (events)
+    # and 5 (shaft frames); unchecked tracker pseudo-labels weigh 1. Auto-accepts never trigger a
+    # retrain and never go into held-out evaluation.
+    auto_accept_event_weight: int = 5
+    auto_accept_club_weight: int = 2
+    # Untagged nudge: swings from today (1) or the last N days that have no outcome tag.
+    untagged_nudge_days: int = 1
+
     # On API start, queue housekeeping jobs: metric recompute after a formula change, the first
     # event-model training run if no trained event model exists yet, and any retrain that's due.
     auto_start_jobs: bool = True

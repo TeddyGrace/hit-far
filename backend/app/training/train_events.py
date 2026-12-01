@@ -52,6 +52,8 @@ class TrainConfig:
     layers: int = 2
     window: int = 384  # max frames per training crop (after time-scaling)
     user_weight: int = 20  # oversampling factor for your reviewed swings
+    # Oversampling factor for auto-accepted swings (app.review); never held out, never a trigger.
+    auto_weight: int = field(default_factory=lambda: get_settings().auto_accept_event_weight)
     patience: int = 8  # early stopping on validation PCE
     seed: int = 0
     golfdb: bool = True
@@ -83,22 +85,35 @@ def reviewed_swing_ids(db: Session) -> list:
     return [sid for sid, ok in state.items() if ok]
 
 
+def _own_sample(db: Session, sid, source: str, split: str) -> Sample | None:
+    swing = db.get(Swing, sid)
+    seq = latest_pose_sequence(db, sid) if swing else None
+    ev = effective_events(db, sid) if seq else {}
+    if seq is None or len(ev) < N_EVENTS:
+        return None
+    pose = load_pose(seq)
+    xy, vis = pose_features(pose, handedness_for_session(db, swing.session_id))
+    frames = [ev[e] for e in EVENT_ORDER]
+    if frames != sorted(frames):
+        return None
+    return Sample(xy, vis, frames, source, str(sid), split=split, pose=pose)
+
+
 def user_samples(db: Session) -> list[Sample]:
-    """Reviewed swings from every golfer, each mirrored by that golfer's own hand."""
+    """Reviewed swings from every golfer, each mirrored by that golfer's own hand, then swings
+    whose events were auto-accepted (source "auto": training only, at a lower weight)."""
+    from app.review import auto_event_swing_ids
+
     out = []
     for i, sid in enumerate(sorted(reviewed_swing_ids(db), key=str)):
-        swing = db.get(Swing, sid)
-        seq = latest_pose_sequence(db, sid) if swing else None
-        ev = effective_events(db, sid) if seq else {}
-        if seq is None or len(ev) < N_EVENTS:
-            continue
-        pose = load_pose(seq)
-        xy, vis = pose_features(pose, handedness_for_session(db, swing.session_id))
-        frames = [ev[e] for e in EVENT_ORDER]
-        if frames != sorted(frames):
-            continue
         # Every 5th reviewed swing is held out to measure how well the model fits *your* swings.
-        out.append(Sample(xy, vis, frames, "self", str(sid), split="test" if i % 5 == 4 else "train", pose=pose))
+        smp = _own_sample(db, sid, "self", "test" if i % 5 == 4 else "train")
+        if smp is not None:
+            out.append(smp)
+    for sid in auto_event_swing_ids(db):
+        smp = _own_sample(db, sid, "auto", "train")
+        if smp is not None:
+            out.append(smp)
     return out
 
 
@@ -202,13 +217,20 @@ def evaluate_rules(samples: list[Sample]) -> dict:
             "per_event": {e.value: round(float(v), 4) for e, v in zip(EVENT_ORDER, c.mean(axis=0))}}
 
 
+def weighted_train_set(samples: list[Sample], cfg: TrainConfig) -> list[Sample]:
+    """Training samples, oversampled: your reviewed swings x user_weight, auto-accepted swings x
+    auto_weight, GolfDB x 1."""
+    train_set = [s for s in samples if s.split == "train"]
+    return (train_set + [s for s in train_set if s.source == "self"] * (cfg.user_weight - 1)
+            + [s for s in train_set if s.source == "auto"] * max(0, cfg.auto_weight - 1))
+
+
 def train(samples: list[Sample], cfg: TrainConfig, progress: Callable[[str], None]):
     import torch
 
     torch.manual_seed(cfg.seed)
     rng = random.Random(cfg.seed)
-    train_set = [s for s in samples if s.split == "train"]
-    train_set = train_set + [s for s in train_set if s.source == "self"] * (cfg.user_weight - 1)
+    train_set = weighted_train_set(samples, cfg)
     val_set = [s for s in samples if s.split == "val"] or [s for s in samples if s.split == "train"][:20]
     model = build_model(cfg.hidden, cfg.layers)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=1e-4)
@@ -368,6 +390,7 @@ def run_training(db: Session, payload: dict, on_stage: Callable[[str], None] = l
         "rules_self_holdout": evaluate_rules(user_test),
         "n_train_golfdb": sum(1 for x in samples if x.split == "train" and x.source == "golfdb"),
         "n_train_self": sum(1 for x in samples if x.split == "train" and x.source == "self"),
+        "n_train_auto": sum(1 for x in samples if x.split == "train" and x.source == "auto"),
         "pce_tolerance": "GolfDB: max(1, round((impact - address) / 30)) frames",
         **train_info,
     }

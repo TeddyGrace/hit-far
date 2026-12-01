@@ -53,6 +53,11 @@ def queue_startup_jobs(db: Session) -> list[str]:
     n = queue_club_retrack(db)
     if n:
         queued.append(f"{jobs.JOB_TRACK_CLUB} x{n}")
+    # Auto-accept verdicts (app.review) for swings processed before it existed.
+    from app.review import swings_needing_assessment
+
+    if swings_needing_assessment(db) and jobs.enqueue_once(db, jobs.JOB_ASSESS_SWINGS, {}):
+        queued.append(jobs.JOB_ASSESS_SWINGS)
     # Club detector (stage 2): train once its data gate is met and there's new data.
     from app.training.train_club import queue_training, should_train
 

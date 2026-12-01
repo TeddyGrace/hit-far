@@ -61,6 +61,10 @@ def run_job(job_id: uuid.UUID, type_: str, payload: dict) -> None:
 
             if payload.get("retrain_after"):
                 queue_training_all(db)
+        elif type_ == jobs.JOB_ASSESS_SWINGS:
+            from app.review import assess_all
+
+            assess_all(db, on_stage=on_stage)
         elif type_ == jobs.JOB_TRAIN_OUTCOMES:
             from app.outcomes.service import run_outcome_training
 

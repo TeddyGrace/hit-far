@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, Route, Routes, useNavigate } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, Me, setUnauthorizedHandler } from "./api";
 import { UiProvider } from "./components/ui";
 import Account from "./pages/Account";
@@ -7,6 +7,7 @@ import Analysis from "./pages/Analysis";
 import Join, { inviteToken } from "./pages/Join";
 import Login from "./pages/Login";
 import Models from "./pages/Models";
+import Review from "./pages/Review";
 import SessionDetail from "./pages/SessionDetail";
 import Sessions from "./pages/Sessions";
 import SwingView from "./pages/SwingView";
@@ -16,6 +17,15 @@ export default function App() {
   // undefined while checking the session cookie, null when logged out.
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const navigate = useNavigate();
+  const location = useLocation();
+  // Swings on the review list, for the nav count (refreshed on every page change).
+  const [reviewCount, setReviewCount] = useState(0);
+  const refreshReview = () => {
+    api.getReview().then((r) => setReviewCount(r.count), () => {});
+  };
+  useEffect(() => {
+    if (me) refreshReview();
+  }, [me, location.pathname]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => setMe(null));
@@ -44,6 +54,9 @@ export default function App() {
           <NavLink to="/" end>
             Sessions
           </NavLink>
+          <NavLink to="/review">
+            Review{reviewCount > 0 && <span className="nav-count">{reviewCount}</span>}
+          </NavLink>
           <NavLink to="/analysis">Analysis</NavLink>
           <NavLink to="/models">Models</NavLink>
           {me.is_admin && <NavLink to="/users">Users</NavLink>}
@@ -67,6 +80,7 @@ export default function App() {
           <Route path="/" element={<Sessions />} />
           <Route path="/sessions/:id" element={<SessionDetail />} />
           <Route path="/swings/:id" element={<SwingView />} />
+          <Route path="/review" element={<Review onChange={refreshReview} />} />
           <Route path="/analysis" element={<Analysis />} />
           <Route path="/models" element={<Models me={me} />} />
           <Route path="/account" element={<Account me={me} onChange={setMe} />} />

@@ -235,9 +235,25 @@ def run_club_stage(db: Session, swing: Swing, video: Video, workdir: Path, pose:
                 model = club_model(db)
         if track is None:
             track = club_mod.track_shaft(proxy, pose, window)
+        elif force or not _has_track(db, swing.id, club_model(db).id):
+            # The detector is active: also keep the line tracker's view, so auto-accept can require
+            # the two to agree (app.review). Best effort; it never blocks the detector's track.
+            try:
+                _store_track(db, swing, video, club_model(db), club_mod.track_shaft(proxy, pose, window))
+            except Exception:
+                log.exception("line tracker (for agreement) failed for swing %s", swing.id)
     except Exception:
         log.exception("club tracking failed for swing %s", swing.id)
         return None
+    return _store_track(db, swing, video, model, track)
+
+
+def _has_track(db: Session, swing_id: uuid.UUID, model_id: uuid.UUID) -> bool:
+    return db.scalar(select(ClubTrack.id).where(ClubTrack.swing_id == swing_id, ClubTrack.model_id == model_id)
+                     .limit(1)) is not None
+
+
+def _store_track(db: Session, swing: Swing, video: Video, model: Model, track) -> ClubTrack:
     key = f"artifacts/{swing.id}/{model.id}/club-{uuid.uuid4()}.npz"
     get_storage().put_bytes(key, track.to_npz())
     row = ClubTrack(swing_id=swing.id, video_id=video.id, model_id=model.id, track_uri=key,
@@ -295,6 +311,7 @@ def track_club(db: Session, swing_id: uuid.UUID, on_stage: Callable[[str], None]
         on_stage("club")
         run_club_stage(db, swing, video, Path(tmp), pose, force=True)
     recompute_metrics(db, swing, pose)
+    _assess(db, swing)
 
 
 def swings_needing_club(db: Session) -> list[uuid.UUID]:
@@ -316,6 +333,18 @@ def redetect_events(db: Session, swing_id: uuid.UUID) -> None:
     pose = load_pose(seq)
     run_event_stage(db, swing, pose)
     recompute_metrics(db, swing, pose)
+    _assess(db, swing)
+
+
+def _assess(db: Session, swing: Swing) -> None:
+    """Auto-accept what the models are sure of; never fails the swing."""
+    from app.review import assess_swing
+
+    try:
+        assess_swing(db, swing)
+    except Exception:
+        db.rollback()
+        log.exception("auto-accept assessment failed for swing %s", swing.id)
 
 
 # --- Queries shared with the API ---------------------------------------------------------------
@@ -432,3 +461,4 @@ def process_video(db: Session, video_id: uuid.UUID, force: bool = False,
         run_club_stage(db, swing, video, workdir, pose, force=force)
         on_stage("metrics")
         recompute_metrics(db, swing, pose)
+        _assess(db, swing)

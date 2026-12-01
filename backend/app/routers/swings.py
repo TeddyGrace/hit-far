@@ -24,6 +24,7 @@ from app.pipeline.run import (
     predicted_events,
     recompute_metrics,
 )
+from app.review import auto_accepted_events
 from app.schemas import (
     ClubCorrectionIn,
     ClubFrames,
@@ -85,6 +86,7 @@ def swing_detail(db: Session, swing: Swing) -> SwingDetail:
 
     preds = predicted_events(db, swing.id)
     corrs = event_corrections(db, swing.id)
+    auto = auto_accepted_events(db, swing)
     events = []
     for et in EVENT_ORDER:
         p, c = preds.get(et), corrs.get(et)
@@ -97,6 +99,7 @@ def swing_detail(db: Session, swing: Swing) -> SwingDetail:
             predicted_frame_index=p.frame_index if p else None,
             corrected=c is not None,
             model=model_ref(p.model_id) if p else None,
+            auto_accepted=c is None and et.value in auto,
         ))
 
     metrics = db.scalars(

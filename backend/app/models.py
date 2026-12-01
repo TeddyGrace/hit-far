@@ -200,6 +200,10 @@ class Swing(Base):
     clip_end: Mapped[int | None] = mapped_column(Integer)  # exclusive
     is_reference: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     club_used: Mapped[str | None] = mapped_column(String(50))
+    # How sure the models were (app.review.assess_swing): which events and shaft checks were
+    # auto-accepted and which are unsure, plus a bulk accept from the Review page. Separate from the
+    # human "events reviewed" label and from labels rows, which stay human-only.
+    auto_review: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created()
 
     session: Mapped[RecordingSession] = relationship(back_populates="swings")

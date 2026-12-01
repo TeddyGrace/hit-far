@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, SessionSummary } from "../api";
+import { api, ReviewSummary, SessionSummary } from "../api";
+import { untaggedLine } from "../lib/review";
 
 function todayLocal(): string {
   const d = new Date();
@@ -18,8 +19,11 @@ export default function Sessions() {
   const [notes, setNotes] = useState("");
   const navigate = useNavigate();
 
+  const [untagged, setUntagged] = useState<ReviewSummary["untagged"] | null>(null);
+
   useEffect(() => {
     api.listSessions().then(setSessions, (e) => setError(e.message));
+    api.getReview().then((r) => setUntagged(r.untagged), () => {});
   }, []);
 
   async function create(e: FormEvent) {
@@ -42,6 +46,11 @@ export default function Sessions() {
     <>
       <h1>Sessions</h1>
       {error && <p className="error">{error}</p>}
+      {untagged && untagged.count > 0 && (
+        <p className="nudge">
+          <Link to="/review#untagged">{untaggedLine(untagged)}</Link>
+        </p>
+      )}
       <form className="card row-form" onSubmit={create}>
         <label>
           Date

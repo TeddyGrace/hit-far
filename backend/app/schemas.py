@@ -153,6 +153,8 @@ class EventOut(BaseModel):
     predicted_frame_index: int | None
     corrected: bool
     model: ModelRef | None
+    # Accepted without a human look because the model was sure (app.review); a fix overrides it.
+    auto_accepted: bool = False
 
 
 class EventCorrectionIn(BaseModel):
@@ -274,3 +276,28 @@ class DiagnosisOut(BaseModel):
     stale: bool
     kind: str = "diagnosis"
     outcome_change: dict | None = None
+
+
+# --- Review (auto-accept) ----------------------------------------------------------------------
+
+
+class ReviewSwing(BaseModel):
+    swing_id: uuid.UUID
+    session_id: uuid.UUID
+    session_name: str | None
+    name: str
+    created_at: datetime
+    reasons: list[str] = []
+
+
+class UntaggedNudge(BaseModel):
+    count: int
+    days: int
+    since: datetime
+    swings: list[ReviewSwing]
+
+
+class ReviewSummary(BaseModel):
+    count: int  # swings on the review list
+    swings: list[ReviewSwing]
+    untagged: UntaggedNudge
