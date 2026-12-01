@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, ClubFrames, EVENT_LABELS, EVENT_TYPES, EventType, PoseFrames, Prediction, SwingDetail } from "../api";
+import {
+  api, ClubFrames, EVENT_LABELS, EVENT_TYPES, EventType, OutcomesSummary, PoseFrames, Prediction, SwingDetail,
+} from "../api";
 import DiagnosisPanel from "../components/DiagnosisPanel";
 import EventTimeline, { REVIEW_THRESHOLD } from "../components/EventTimeline";
 import MetricsTable from "../components/MetricsTable";
 import OutcomeChips from "../components/OutcomeChips";
+import Takeaway from "../components/Takeaway";
 import VideoOverlay from "../components/VideoOverlay";
 import { WhatIfList } from "./Analysis";
 
 const RATES = [1, 0.5, 0.25, 0.1];
+const DETAILS_KEY = "hitfar.swingDetailsOpen";
+
+function readDetailsOpen(): boolean {
+  try {
+    return window.localStorage.getItem(DETAILS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** Swing title; double-click to rename (Enter or blur saves, Escape cancels). */
 function SwingName({ name, onRename }: { name: string; onRename: (name: string) => Promise<void> }) {
@@ -89,6 +101,8 @@ export default function SwingView() {
   const [swing, setSwing] = useState<SwingDetail | null>(null);
   const [pose, setPose] = useState<PoseFrames | null>(null);
   const [predictions, setPredictions] = useState<Prediction[] | null>(null);
+  const [summary, setSummary] = useState<OutcomesSummary | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(readDetailsOpen);
   const [club, setClub] = useState<ClubFrames | null>(null);
   const [showClub, setShowClub] = useState(true);
   const [picking, setPicking] = useState(false);
@@ -107,7 +121,14 @@ export default function SwingView() {
     api.getSwing(id).then(setSwing, (e) => setError(e.message));
     api.getPose(id).then(setPose, () => setPose(null));
     api.swingPredictions(id).then(setPredictions, () => setPredictions(null));
+    api.outcomesSummary().then(setSummary, () => setSummary(null));
     api.getClub(id).then(setClub, () => setClub(null));
+  }, [id]);
+
+  // Tagging changes the counts toward the first model; refresh the takeaway.
+  const onTagged = useCallback(() => {
+    api.outcomesSummary().then(setSummary, () => {});
+    if (id) api.swingPredictions(id).then(setPredictions, () => {});
   }, [id]);
 
   const setShaft = useCallback(
@@ -340,110 +361,123 @@ export default function SwingView() {
             onSeek={seek}
             onCorrect={(et, f) => correct(et, f)}
           />
-          <p className="muted small">
+          <p className="muted small kbd-hint">
             ←/→ step (shift ×10) · space play/pause · 1–8 jump to event · shift+1–8 set event to current frame · drag
             markers to correct
           </p>
+          <Takeaway summary={summary} predictions={predictions} metrics={swing.metrics} eventFrames={eventFrames}
+            onSeek={seek}>
+            <OutcomeChips key={swing.id} swingId={swing.id} outcome={swing.outcome} full onChange={onTagged} />
+            <NextUntagged sessionId={swing.session_id} swingId={swing.id} />
+          </Takeaway>
         </div>
 
         <aside className="side">
-          <section>
-            <h2>Shot outcome</h2>
-            <OutcomeChips key={swing.id} swingId={swing.id} outcome={swing.outcome} full />
-            <NextUntagged sessionId={swing.session_id} swingId={swing.id} />
-          </section>
-
-          {predictions && predictions.length > 0 && (
-            <section>
-              <h2>
-                Outcome models <Link className="small" to="/analysis">analysis →</Link>
-              </h2>
-              {predictions.map((p) => (
-                <div key={p.problem} className="prediction">
-                  <div className="prediction-head">
-                    <span>{p.title}</span>
-                    <div className="likelihood" title={`${Math.round(p.probability * 100)}%`}>
-                      <div style={{ width: `${p.probability * 100}%` }} />
+          <details className="swing-details" open={detailsOpen}
+            onToggle={(e) => {
+              const open = e.currentTarget.open;
+              setDetailsOpen(open);
+              try {
+                window.localStorage.setItem(DETAILS_KEY, open ? "1" : "0");
+              } catch {
+                // private mode: the choice just isn't remembered
+              }
+            }}>
+            <summary>Details: model predictions, swing events, diagnosis and metrics</summary>
+            <div className="side">
+              {predictions && predictions.length > 0 && (
+                <section>
+                  <h2>
+                    Outcome models <Link className="small" to="/analysis">analysis →</Link>
+                  </h2>
+                  {predictions.map((p) => (
+                    <div key={p.problem} className="prediction">
+                      <div className="prediction-head">
+                        <span>{p.title}</span>
+                        <div className="likelihood" title={`${Math.round(p.probability * 100)}%`}>
+                          <div style={{ width: `${p.probability * 100}%` }} />
+                        </div>
+                        <span className="num small">{Math.round(p.probability * 100)}%</span>
+                        {!p.reliable && <span className="chip busy" title="Cross-validated AUC hasn't passed the reliability gate">not reliable yet</span>}
+                      </div>
+                      {p.reliable && p.what_if.length > 0 && <WhatIfList items={p.what_if} title={p.title} />}
                     </div>
-                    <span className="num small">{Math.round(p.probability * 100)}%</span>
-                    {!p.reliable && <span className="chip busy" title="Cross-validated AUC hasn't passed the reliability gate">not reliable yet</span>}
-                  </div>
-                  {p.reliable && p.what_if.length > 0 && <WhatIfList items={p.what_if} title={p.title} />}
-                </div>
-              ))}
-            </section>
-          )}
+                  ))}
+                </section>
+              )}
 
-          <section>
-            <h2>
-              Events {saving && <span className="muted small">saving…</span>}
-              {toReview > 0 && !swing.events_reviewed && <span className="chip busy">{toReview} to review</span>}
-            </h2>
-            <label className="inline small" title="Optional. Reviewed swings are added to the event model's training data">
-              <input
-                type="checkbox"
-                checked={swing.events_reviewed}
-                onChange={async (e) => setSwing(await api.setReviewed(swing.id, e.target.checked))}
+              <section>
+                <h2>
+                  Events {saving && <span className="muted small">saving…</span>}
+                  {toReview > 0 && !swing.events_reviewed && <span className="chip busy">{toReview} to review</span>}
+                </h2>
+                <label className="inline small" title="Optional. Reviewed swings are added to the event model's training data">
+                  <input
+                    type="checkbox"
+                    checked={swing.events_reviewed}
+                    onChange={async (e) => setSwing(await api.setReviewed(swing.id, e.target.checked))}
+                  />
+                  All 8 events checked (optional: adds to training data)
+                </label>
+                <table className="table events">
+                  <tbody>
+                    {EVENT_TYPES.map((et, i) => {
+                      const ev = swing.events.find((e) => e.event_type === et);
+                      const low = ev && !ev.corrected && (ev.confidence ?? 0) < REVIEW_THRESHOLD;
+                      return (
+                        <tr key={et} className={ev?.frame_index === frame ? "current" : ""}>
+                          <td className="muted">{i + 1}</td>
+                          <td>
+                            <button className="link" disabled={!ev} onClick={() => ev && seek(ev.frame_index)}>
+                              {EVENT_LABELS[et]}
+                            </button>
+                          </td>
+                          <td className="num">{ev?.frame_index ?? "—"}</td>
+                          <td>
+                            {ev?.corrected ? (
+                              <span className="chip corrected" title={`model said ${ev.predicted_frame_index}`}>
+                                corrected
+                              </span>
+                            ) : ev?.confidence != null ? (
+                              <span className={`chip ${low ? "busy" : ""}`}>{ev.confidence.toFixed(2)}</span>
+                            ) : null}
+                          </td>
+                          <td className="actions">
+                            <button className="link small" onClick={() => correct(et, frame)} title="Set to current frame">
+                              set here
+                            </button>
+                            {ev?.corrected && (
+                              <button className="link small" onClick={() => correct(et, null)} title="Revert to model">
+                                revert
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </section>
+
+              <DiagnosisPanel
+                swingId={swing.id}
+                eventFrames={eventFrames}
+                refreshKey={swing.events.map((e) => e.frame_index).join(",")}
+                onSeek={seek}
               />
-              All 8 events checked (optional: adds to training data)
-            </label>
-            <table className="table events">
-              <tbody>
-                {EVENT_TYPES.map((et, i) => {
-                  const ev = swing.events.find((e) => e.event_type === et);
-                  const low = ev && !ev.corrected && (ev.confidence ?? 0) < REVIEW_THRESHOLD;
-                  return (
-                    <tr key={et} className={ev?.frame_index === frame ? "current" : ""}>
-                      <td className="muted">{i + 1}</td>
-                      <td>
-                        <button className="link" disabled={!ev} onClick={() => ev && seek(ev.frame_index)}>
-                          {EVENT_LABELS[et]}
-                        </button>
-                      </td>
-                      <td className="num">{ev?.frame_index ?? "—"}</td>
-                      <td>
-                        {ev?.corrected ? (
-                          <span className="chip corrected" title={`model said ${ev.predicted_frame_index}`}>
-                            corrected
-                          </span>
-                        ) : ev?.confidence != null ? (
-                          <span className={`chip ${low ? "busy" : ""}`}>{ev.confidence.toFixed(2)}</span>
-                        ) : null}
-                      </td>
-                      <td className="actions">
-                        <button className="link small" onClick={() => correct(et, frame)} title="Set to current frame">
-                          set here
-                        </button>
-                        {ev?.corrected && (
-                          <button className="link small" onClick={() => correct(et, null)} title="Revert to model">
-                            revert
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </section>
 
-          <DiagnosisPanel
-            swingId={swing.id}
-            eventFrames={eventFrames}
-            refreshKey={swing.events.map((e) => e.frame_index).join(",")}
-            onSeek={seek}
-          />
-
-          <section>
-            <h2>Metrics</h2>
-            <MetricsTable metrics={swing.metrics} onJump={seek} eventFrames={eventFrames} />
-            <p className="muted small">
-              pipeline v{swing.pipeline_version}
-              {swing.pose &&
-                ` · pose: ${swing.pose.model.name} (mean visibility ${swing.pose.mean_confidence?.toFixed(2) ?? "—"})`}
-              {swing.events[0]?.model && ` · events: ${swing.events[0].model.name} v${swing.events[0].model.version}`}
-            </p>
-          </section>
+              <section>
+                <h2>Metrics</h2>
+                <MetricsTable metrics={swing.metrics} onJump={seek} eventFrames={eventFrames} />
+                <p className="muted small">
+                  pipeline v{swing.pipeline_version}
+                  {swing.pose &&
+                    ` · pose: ${swing.pose.model.name} (mean visibility ${swing.pose.mean_confidence?.toFixed(2) ?? "—"})`}
+                  {swing.events[0]?.model && ` · events: ${swing.events[0].model.name} v${swing.events[0].model.version}`}
+                </p>
+              </section>
+            </div>
+          </details>
         </aside>
       </div>
     </>
