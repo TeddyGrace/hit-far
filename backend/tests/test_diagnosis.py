@@ -86,13 +86,22 @@ def processed_swing(authed, sample_video, fake_pose):  # noqa: F811
     return authed.get(f"/api/sessions/{sess['id']}").json()["videos"][0]["swing_id"]
 
 
+class FakeClaude(list):
+    """Records each call; `outcomes` is a queue of outcome dicts for the next replies."""
+
+    def __init__(self):
+        super().__init__()
+        self.outcomes = []
+
+
 @pytest.fixture
 def fake_claude(monkeypatch):
-    calls = []
+    calls = FakeClaude()
 
-    def fake(system, content, schema):
-        calls.append({"system": system, "content": content, "schema": schema})
-        out = _output(narrative="Hips drift at [frame 150].")
+    def fake(system, content, schema, history=None):
+        calls.append({"system": system, "content": content, "schema": schema, "history": history})
+        outcome = calls.outcomes.pop(0) if calls.outcomes else None
+        out = _output(narrative="Hips drift at [frame 150].", outcome=outcome)
         return claude_mod.ClaudeResult(output=out, model="claude-opus-5", usage={"input_tokens": 1})
 
     monkeypatch.setattr(claude_mod, "call_claude", fake)
@@ -252,3 +261,176 @@ def test_sdk_refusal_and_malformed_output():
     err = {"type": "error", "error": {"type": "invalid_request_error", "message": "bad"}}
     with pytest.raises(claude_mod.DiagnosisError, match="400"):
         claude_mod.call_claude("S", [], output_schema(), client=_sdk_client(lambda r: httpx.Response(400, json=err)))
+
+
+# --- Chat: follow-ups ---------------------------------------------------------------------------
+
+
+def _images(msgs):
+    return [c for m in msgs for c in (m["content"] if isinstance(m.get("content"), list) else [])
+            if c.get("type") == "image"]
+
+
+def test_followups_send_earlier_turns_without_frames(authed, processed_swing, fake_claude):
+    url = f"/api/swings/{processed_swing}/diagnoses"
+    first = authed.post(url, json={"symptom_text": "duck-hooks with the driver"}).json()
+    assert first["kind"] == "diagnosis"
+    assert any(c["type"] == "image" for c in fake_claude[0]["content"]) and fake_claude[0]["history"] is None
+
+    r = authed.post(url, json={"symptom_text": "Is my lead wrist the cause?"})
+    assert r.status_code == 201, r.text
+    assert r.json()["kind"] == "followup"
+    call = fake_claude[1]
+    # The first turn is replayed as text (swing data + the golfer's words) and the reply; no frames.
+    assert [m["role"] for m in call["history"]] == ["user", "assistant"]
+    assert "Swing data" in call["history"][0]["content"][0]["text"]
+    assert "duck-hooks" in call["history"][0]["content"][1]["text"]
+    assert "lateral_sway" in call["history"][1]["content"][0]["text"]
+    assert "unverified" not in call["history"][1]["content"][0]["text"]
+    assert not _images(call["history"]) and not any(c["type"] == "image" for c in call["content"])
+    assert "lead wrist" in call["content"][-1]["text"]
+
+    authed.post(url, json={"symptom_text": "And the takeaway?"})
+    assert [m["role"] for m in fake_claude[2]["history"]] == ["user", "assistant"] * 2
+
+    # An empty follow-up is refused; "start over" runs a fresh diagnosis with frames again.
+    assert authed.post(url, json={"symptom_text": "  "}).status_code == 400
+    fresh = authed.post(url, json={"symptom_text": "", "fresh": True}).json()
+    assert fresh["kind"] == "diagnosis" and fake_claude[3]["history"] is None
+    assert any(c["type"] == "image" for c in fake_claude[3]["content"])
+    authed.post(url, json={"symptom_text": "why?"})
+    assert len(fake_claude[4]["history"]) == 2  # only the new conversation
+
+    history = authed.get(url).json()
+    assert [d["kind"] for d in history] == ["followup", "diagnosis", "followup", "followup", "diagnosis"]
+
+
+def test_failed_turns_are_left_out_of_the_history(authed, processed_swing, fake_claude, monkeypatch):
+    url = f"/api/swings/{processed_swing}/diagnoses"
+    authed.post(url, json={"symptom_text": "hooking"})
+    ok = claude_mod.call_claude
+
+    def boom(*a, **k):
+        raise claude_mod.DiagnosisError("rate limit")
+
+    monkeypatch.setattr(claude_mod, "call_claude", boom)
+    assert authed.post(url, json={"symptom_text": "q1"}).json()["error"] == "rate limit"
+    monkeypatch.setattr(claude_mod, "call_claude", ok)
+    authed.post(url, json={"symptom_text": "q2"})
+    assert len(fake_claude[-1]["history"]) == 2
+
+
+def test_history_keeps_first_and_latest_turns():
+    from app.diagnosis.chat import MAX_HISTORY_TURNS, history_messages
+
+    out = _output().model_dump()
+    turns = [{"text": f"t{i}", "output": out} for i in range(12)]
+    msgs = history_messages(turns, "Swing data: {}")
+    users = [m["content"][-1]["text"] for m in msgs if m["role"] == "user"]
+    assert len(users) == MAX_HISTORY_TURNS and users[0].endswith("t0") and users[-1].endswith("t11")
+
+
+# --- Chat: shot-outcome tags from the golfer's words ---------------------------------------------
+
+
+def _swing_outcome(authed, swing_id):
+    return authed.get(f"/api/swings/{swing_id}").json()["outcome"]
+
+
+def test_plan_outcome_rules():
+    from app.diagnosis.chat import plan_outcome
+    from app.diagnosis.claude import OutcomeFromChat
+
+    hook_thin = OutcomeFromChat(shape="hook", contact="thin")
+    # Empty tags are filled; nothing stated sets nothing.
+    assert plan_outcome({}, hook_thin) == ({"shape": "hook", "contact": "thin"}, [])
+    assert plan_outcome({}, None) == ({}, [])
+    assert plan_outcome({}, OutcomeFromChat()) == ({}, [])
+    golfer_slice = {"shape": {"value": "slice", "set_by": "golfer"}}
+    # A hand-set tag is kept unless the golfer asked to change it.
+    assert plan_outcome(golfer_slice, hook_thin) == (
+        {"contact": "thin"}, [{"field": "shape", "value": "hook", "current": "slice"}])
+    assert plan_outcome(golfer_slice, OutcomeFromChat(shape="hook", replaces_golfer_tag=True)) == (
+        {"shape": "hook"}, [])
+    # A chat-set tag can be revised by a later message; the same value is a no-op.
+    assert plan_outcome({"shape": {"value": "draw", "set_by": "chat"}}, hook_thin)[0]["shape"] == "hook"
+    assert plan_outcome({"shape": {"value": "hook", "set_by": "golfer"}}, OutcomeFromChat(shape="hook")) == ({}, [])
+
+
+def test_chat_sets_tags_through_the_outcome_path_and_undo(authed, processed_swing, fake_claude):
+    from sqlalchemy import select
+
+    from app.db import get_sessionmaker
+    from app.models import Label, RecordingSession, Swing
+    from app.outcomes.service import changes_since_training
+
+    url = f"/api/swings/{processed_swing}/diagnoses"
+    fake_claude.outcomes.append({"shape": "hook", "contact": "thin", "quote": "thin duck-hook"})
+    dx = authed.post(url, json={"symptom_text": "Hit a thin duck-hook"}).json()
+    assert dx["outcome_change"]["set"] == {"shape": "hook", "contact": "thin"}
+    assert dx["outcome_change"]["previous"] == {"shape": None, "contact": None}
+    o = _swing_outcome(authed, processed_swing)
+    assert (o["shape"], o["contact"], o["start_line"]) == ("hook", "thin", None)
+    assert o["ai_fields"] == ["contact", "shape"]
+    # The model was told what's tagged (nothing yet).
+    assert "Current shot tags: none set" in fake_claude[0]["content"][1]["text"]
+
+    # Saved like a tap: an outcome label (which counts toward retraining), marked as from the chat.
+    with get_sessionmaker()() as db:
+        labels = db.scalars(select(Label).where(Label.task == "outcome").order_by(Label.created_at)).all()
+        assert labels[-1].corrected_value["shape"] == "hook"
+        assert labels[-1].corrected_value["from_chat"] == ["contact", "shape"]
+        uid = db.scalar(select(RecordingSession.user_id).join(Swing, Swing.session_id == RecordingSession.id)
+                        .where(Swing.id == processed_swing))
+        assert changes_since_training(db, uid) >= 1
+
+    # Tapping a tag makes it the golfer's own.
+    authed.put(f"/api/swings/{processed_swing}/outcome", json={"contact": "fat"})
+    assert _swing_outcome(authed, processed_swing)["ai_fields"] == ["shape"]
+
+    # Undo puts back what was there, but leaves a tag the golfer has changed since.
+    r = authed.post(f"/api/diagnoses/{dx['id']}/outcome/undo")
+    assert r.status_code == 200 and r.json()["outcome_change"]["undone"]
+    assert r.json()["outcome_change"]["undone_fields"] == ["shape"]
+    o = _swing_outcome(authed, processed_swing)
+    assert (o["shape"], o["contact"], o["ai_fields"]) == (None, "fat", None)
+    # Undoing twice changes nothing.
+    assert authed.post(f"/api/diagnoses/{dx['id']}/outcome/undo").status_code == 200
+    assert _swing_outcome(authed, processed_swing)["contact"] == "fat"
+
+
+def test_chat_never_overwrites_a_hand_tag_unless_asked(authed, processed_swing, fake_claude):
+    url = f"/api/swings/{processed_swing}/diagnoses"
+    authed.put(f"/api/swings/{processed_swing}/outcome", json={"shape": "slice"})
+
+    fake_claude.outcomes.append({"shape": "hook"})
+    dx = authed.post(url, json={"symptom_text": "it hooked"}).json()
+    assert dx["outcome_change"]["set"] == {}
+    assert dx["outcome_change"]["skipped"] == [{"field": "shape", "value": "hook", "current": "slice"}]
+    assert _swing_outcome(authed, processed_swing)["shape"] == "slice"
+    assert '"set_by": "golfer"' in fake_claude[0]["content"][1]["text"]
+
+    fake_claude.outcomes.append({"shape": "hook", "replaces_golfer_tag": True})
+    dx = authed.post(url, json={"symptom_text": "I tagged it wrong, it was a hook"}).json()
+    assert dx["kind"] == "followup" and dx["outcome_change"]["set"] == {"shape": "hook"}
+    assert _swing_outcome(authed, processed_swing)["shape"] == "hook"
+    # Undo restores the golfer's own tag.
+    authed.post(f"/api/diagnoses/{dx['id']}/outcome/undo")
+    o = _swing_outcome(authed, processed_swing)
+    assert (o["shape"], o["ai_fields"]) == ("slice", None)
+
+
+def test_undo_is_per_golfer(authed, processed_swing, fake_claude, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from tests.test_users import _add_user
+
+    fake_claude.outcomes.append({"shape": "hook"})
+    dx = authed.post(f"/api/swings/{processed_swing}/diagnoses", json={"symptom_text": "hook"}).json()
+    _add_user(monkeypatch, "pat", "pat-password-1")
+    with TestClient(app) as other:
+        assert other.post("/api/auth/login", json={"username": "pat", "password": "pat-password-1"}).status_code == 200
+        assert other.post(f"/api/diagnoses/{dx['id']}/outcome/undo").status_code == 404
+        assert other.get(f"/api/swings/{processed_swing}/diagnoses").status_code == 404
+    assert _swing_outcome(authed, processed_swing)["shape"] == "hook"

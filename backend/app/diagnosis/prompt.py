@@ -4,7 +4,7 @@ import json
 
 from app.diagnosis.catalog import FAULTS
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 
 SYSTEM_PROMPT = """You help one golfer understand their own swing. You receive measured data from their swing video \
 (pose-derived metrics, detected swing events, rule-engine hits), a few annotated key frames, and a description of \
@@ -29,6 +29,23 @@ with low likelihood and must list what's needed in cannot_assess.
 - In the narrative, cite frames as [frame N] and metrics by name with their values. Plain, direct language; no \
 padding; a few short paragraphs at most.
 
+This is a chat about one swing. The first message carries the swing data and key frames. Later messages are the \
+golfer's follow-up questions about the same swing (the swing data is not repeated and key frames are not resent; \
+rely on what you said before). For a follow-up, answer it directly in the narrative with a one-line summary; list \
+faults only when the follow-up adds to or changes what you proposed, and leave the other lists empty unless they \
+help answer it.
+
+Shot outcome tags (the `outcome` field):
+- Fill a field only when the golfer's latest message says what THIS shot did: its shape (slice, fade, straight, \
+draw, hook), where it started (left, straight, right), or the contact (fat, solid, thin). Leave everything else \
+null. Their usual miss, what they are working on, or what they fear is not this shot's outcome.
+- Shapes are relative to the golfer: a slice curves hard away from them (right for a right-hander), a fade curves \
+gently away, a draw gently in toward them, a hook hard in toward them (a duck-hook or snap-hook is a hook). Topped \
+or skulled is thin; chunked or heavy is fat; flushed or pured is solid. Don't infer start line from shape.
+- The current tags and who set them are given with each message. replaces_golfer_tag is true only when the \
+golfer clearly says a tag they set themselves is wrong or asks you to change it. quote is the golfer's words that \
+state the outcome (null if none).
+
 Fault catalog:
 """
 
@@ -51,6 +68,10 @@ def catalog_text() -> str:
 
 def system_prompt() -> str:
     return SYSTEM_PROMPT + catalog_text()
+
+
+def _nullable_enum(values: list[str]) -> dict:
+    return {"anyOf": [{"type": "string", "enum": values}, {"type": "null"}]}
 
 
 def output_schema() -> dict:
@@ -85,6 +106,18 @@ def output_schema() -> dict:
         "required": ["topic", "reason"],
         "additionalProperties": False,
     }
+    outcome = {
+        "type": "object",
+        "properties": {
+            "shape": _nullable_enum(["slice", "fade", "straight", "draw", "hook"]),
+            "start_line": _nullable_enum(["left", "straight", "right"]),
+            "contact": _nullable_enum(["fat", "solid", "thin"]),
+            "replaces_golfer_tag": {"type": "boolean"},
+            "quote": {"type": ["string", "null"]},
+        },
+        "required": ["shape", "start_line", "contact", "replaces_golfer_tag", "quote"],
+        "additionalProperties": False,
+    }
     return {
         "type": "object",
         "properties": {
@@ -93,7 +126,8 @@ def output_schema() -> dict:
             "cannot_assess": {"type": "array", "items": cannot},
             "suggested_checks": {"type": "array", "items": {"type": "string"}},
             "narrative": {"type": "string"},
+            "outcome": outcome,
         },
-        "required": ["summary", "faults", "cannot_assess", "suggested_checks", "narrative"],
+        "required": ["summary", "faults", "cannot_assess", "suggested_checks", "narrative", "outcome"],
         "additionalProperties": False,
     }

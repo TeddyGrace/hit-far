@@ -4,7 +4,7 @@ import io
 import json
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import fields
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app import jobs
 from app.config import get_settings
+from app.diagnosis.chat import TAG_FIELDS
 from app.models import (
     Dataset,
     DatasetSource,
@@ -53,17 +54,32 @@ def model_task(problem: str) -> str:
 # --- Tagging -----------------------------------------------------------------------------------
 
 
-def set_outcome(db: Session, swing: Swing, values: dict) -> ShotOutcome | None:
+def set_outcome(db: Session, swing: Swing, values: dict, from_chat: Iterable[str] = ()) -> ShotOutcome | None:
     """Upsert the swing's outcome (fields not given are left as they were; all-empty deletes it),
-    append an audit label and queue retraining when enough has changed."""
+    append an audit label and queue retraining when enough has changed.
+
+    `from_chat` names the tag fields in `values` that the swing chat set from the golfer's words;
+    every other field given is the golfer's own (a tap), so it stops counting as chat-set."""
+    from_chat = set(from_chat)
     row = db.scalar(select(ShotOutcome).where(ShotOutcome.swing_id == swing.id))
     if row is None:
         row = ShotOutcome(swing_id=swing.id, source="self")
         db.add(row)
     for k, v in values.items():
         setattr(row, k, v)
+    ai = set(row.ai_fields or [])
+    for k in values:
+        if k in TAG_FIELDS:
+            if k in from_chat and values[k] is not None:
+                ai.add(k)
+            else:
+                ai.discard(k)
+    row.ai_fields = sorted(ai) or None  # reassign so SQLAlchemy sees the JSONB change
     snapshot = outcome_dict(row)
-    db.add(Label(task=OUTCOME_LABEL_TASK, target_type="swing", target_id=swing.id, corrected_value=snapshot))
+    label = dict(snapshot)
+    if from_chat & set(values):
+        label["from_chat"] = sorted(from_chat & set(values))
+    db.add(Label(task=OUTCOME_LABEL_TASK, target_type="swing", target_id=swing.id, corrected_value=label))
     if all(snapshot[k] is None for k in snapshot if k != "source"):
         if row in db.new:
             db.expunge(row)

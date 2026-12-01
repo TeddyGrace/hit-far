@@ -68,9 +68,12 @@ export interface ShotOutcome {
   face_angle: number | null;
   carry: number | null;
   offline: number | null;
+  /** Tag fields the swing chat set from the golfer's words (not a tap). */
+  ai_fields?: TagField[] | null;
   updated_at: string;
 }
-export type OutcomePatch = Partial<Omit<ShotOutcome, "updated_at">>;
+export type TagField = "shape" | "start_line" | "contact";
+export type OutcomePatch = Partial<Omit<ShotOutcome, "updated_at" | "ai_fields">>;
 
 export interface VideoWithStatus extends Video {
   job: Job | null;
@@ -192,6 +195,17 @@ export interface DiagnosisOutput {
   suggested_checks: string[];
   narrative: string;
   narrative_unverified_frames: number[];
+  outcome?: { shape: Shape | null; start_line: StartLine | null; contact: Contact | null; quote: string | null } | null;
+}
+/** The shot-outcome tags a chat turn set from the golfer's words. */
+export interface OutcomeChange {
+  set: Partial<Record<TagField, string>>;
+  previous: Partial<Record<TagField, string | null>>;
+  previous_ai: TagField[];
+  skipped: { field: TagField; value: string; current: string }[];
+  quote: string | null;
+  undone: boolean;
+  undone_fields?: TagField[];
 }
 export interface Diagnosis {
   id: string;
@@ -205,6 +219,9 @@ export interface Diagnosis {
   model: ModelRef | null;
   served_model: string | null;
   stale: boolean;
+  /** "diagnosis" starts a conversation; "followup" continues it. */
+  kind: "diagnosis" | "followup";
+  outcome_change: OutcomeChange | null;
 }
 
 export interface TrainingJob extends Job {
@@ -457,8 +474,9 @@ export const api = {
 
   listFaults: () => request<FaultInfo[]>("GET", "/api/faults"),
   listDiagnoses: (swingId: string) => request<Diagnosis[]>("GET", `/api/swings/${swingId}/diagnoses`),
-  diagnose: (swingId: string, symptom_text: string) =>
-    request<Diagnosis>("POST", `/api/swings/${swingId}/diagnoses`, { symptom_text }),
+  diagnose: (swingId: string, symptom_text: string, fresh = false) =>
+    request<Diagnosis>("POST", `/api/swings/${swingId}/diagnoses`, { symptom_text, fresh }),
+  undoChatTags: (diagnosisId: string) => request<Diagnosis>("POST", `/api/diagnoses/${diagnosisId}/outcome/undo`),
   setVerdict: (diagnosisId: string, fault: string, verdict: Verdict | null, labeled_by: Labeler = "self") =>
     request<Diagnosis>("PUT", `/api/diagnoses/${diagnosisId}/faults/${fault}`, { verdict, labeled_by }),
 };

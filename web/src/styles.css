@@ -171,13 +171,37 @@ a.button {
 .table.events button.link { text-align: left; }
 .table td.num { white-space: nowrap; }
 
-/* Diagnosis */
-.diagnosis textarea {
-  width: 100%; font: inherit; padding: 0.4rem 0.5rem; border-radius: 6px; border: 1px solid var(--border);
+/* Swing chat: beside the video on wide screens, under the takeaway on phones */
+.side-col { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.chat-panel { display: flex; flex-direction: column; gap: 0.5rem; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem; }
+.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+.chat-head h2 { margin: 0; font-size: 1.05rem; }
+.chat-log { display: flex; flex-direction: column; gap: 0.75rem; max-height: 70vh; overflow-y: auto;
+  overscroll-behavior: contain; padding-right: 0.15rem; }
+.chat-empty { margin: 0.25rem 0; line-height: 1.45; }
+.chat-turn { display: flex; flex-direction: column; gap: 0.4rem; }
+.chat-divider { text-align: center; border-top: 1px solid var(--border); padding-top: 0.4rem; }
+.bubble { border-radius: 12px; padding: 0.5rem 0.7rem; line-height: 1.45; overflow-wrap: anywhere; }
+.bubble p { margin: 0.3rem 0; }
+.bubble.user { align-self: flex-end; max-width: 85%; background: var(--accent-soft); white-space: pre-wrap; }
+.bubble.assistant { align-self: stretch; background: var(--bg); border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 0.4rem; }
+.bubble h3 { font-size: 0.85rem; margin: 0.4rem 0 0.1rem; }
+.chat-meta { margin: 0; }
+.chat-tags { background: var(--accent-soft); border-radius: 8px; padding: 0.4rem 0.55rem; }
+.chat-tags p { margin: 0.2rem 0 0; }
+.chat-tags-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.chat-tags-row > span { flex: 1; min-width: 10rem; }
+.chat-composer { display: flex; flex-direction: column; gap: 0.4rem; }
+.chat-composer textarea {
+  width: 100%; font: inherit; padding: 0.5rem 0.6rem; border-radius: 8px; border: 1px solid var(--border);
   background: var(--panel); color: var(--text); resize: vertical;
 }
-.diagnosis h3 { font-size: 0.85rem; margin: 0.75rem 0 0.25rem; }
-.dx-body { display: flex; flex-direction: column; gap: 0.5rem; }
+.shot-tags { border-radius: 8px; }
+.shot-tags.flash { animation: tag-flash 1.6s ease-out; }
+@keyframes tag-flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
+@media (max-width: 1000px) { .chat-log { max-height: none; overflow: visible; } }
 .fault-card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.75rem; }
 .fault-card p { margin: 0.35rem 0; }
 .fault-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }

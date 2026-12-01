@@ -1,7 +1,11 @@
 """Diagnosis orchestration: context -> rules -> Claude -> citation check -> persist.
 
-Claude's output is a *proposal*. Nothing here writes labels; only the golfer's verdicts do
-(see routers/diagnoses.py).
+A swing's diagnoses form a chat. The first turn of a conversation sends the swing data and key
+frames; follow-ups send the earlier turns as text and no frames.
+
+Claude's fault output is a *proposal*: only the golfer's verdicts write fault labels (see
+routers/diagnoses.py). Shot-outcome tags the golfer states in the chat are written through the
+normal outcome path, never over a tag they set by hand unless they ask, and can be undone.
 """
 
 import base64
@@ -20,9 +24,11 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.diagnosis import claude as claude_mod
 from app.diagnosis.catalog import BY_NAME, CATALOG_VERSION
+from app.diagnosis.chat import current_tags, history_messages, plan_outcome
 from app.diagnosis.prompt import PROMPT_VERSION, output_schema, system_prompt
 from app.diagnosis.rules import MetricRow, evaluate
-from app.models import Diagnosis, EventType, Metric, Swing, Video
+from app.models import Diagnosis, EventType, Metric, ShotOutcome, Swing, Video
+from app.outcomes import service as outcomes
 from app.pipeline.landmarks import CONNECTIONS
 from app.pipeline.metrics import PIPELINE_VERSION
 from app.pipeline.posedata import PoseData
@@ -112,6 +118,24 @@ def extract_keyframes(proxy_path: Path, pose: PoseData | None, frames: dict[str,
     return out
 
 
+def conversation(db: Session, swing_id) -> list[Diagnosis]:
+    """The swing's latest conversation, oldest first: from its last "diagnosis" turn onward."""
+    rows = db.scalars(select(Diagnosis).where(Diagnosis.swing_id == swing_id)
+                      .order_by(Diagnosis.created_at, Diagnosis.id)).all()
+    starts = [i for i, r in enumerate(rows) if r.kind != "followup"]
+    return list(rows[starts[-1]:]) if starts else []
+
+
+def answered(turns: list[Diagnosis]) -> list[Diagnosis]:
+    return [t for t in turns if t.error is None and t.output is not None]
+
+
+def _tags(db: Session, swing_id) -> dict:
+    row = db.scalar(select(ShotOutcome).where(ShotOutcome.swing_id == swing_id))
+    return current_tags({f: getattr(row, f) for f in ("shape", "start_line", "contact")} if row else None,
+                        row.ai_fields if row else None)
+
+
 def build_content(context: dict, keyframes: list[dict], symptom: str) -> list[dict]:
     content: list[dict] = [{"type": "text", "text": "Swing data:\n" + json.dumps(context, indent=1)}]
     for kf in keyframes:
@@ -155,6 +179,7 @@ def verify(output: claude_mod.DiagnosisOutput, metrics: list[MetricRow], num_fra
 def run_diagnosis(
     db: Session, swing: Swing, symptom: str,
     call: Callable[..., claude_mod.ClaudeResult] | None = None,
+    fresh: bool = False,
 ) -> Diagnosis:
     call = call or claude_mod.call_claude
     s = get_settings()
@@ -163,16 +188,20 @@ def run_diagnosis(
     events = current_events(db, swing.id)
     hits = evaluate(metrics)
     num_frames = video.num_frames or 0
+    earlier = [] if fresh else answered(conversation(db, swing.id))
+    followup = bool(earlier)
+    tags = _tags(db, swing.id)
 
-    seq = latest_pose_sequence(db, swing.id)
-    pose = load_pose(seq) if seq else None
-    frames = {e["event"]: e["frame"] for e in events if e["event"] in {k.value for k in KEYFRAME_EVENTS}}
     keyframes: list[dict] = []
-    if video.proxy_uri and frames:
-        with tempfile.TemporaryDirectory(prefix="hitfar-dx-") as tmp:
-            proxy = Path(tmp) / "proxy.mp4"
-            get_storage().download_file(video.proxy_uri, proxy)
-            keyframes = extract_keyframes(proxy, pose, frames)
+    if not followup:
+        seq = latest_pose_sequence(db, swing.id)
+        pose = load_pose(seq) if seq else None
+        frames = {e["event"]: e["frame"] for e in events if e["event"] in {k.value for k in KEYFRAME_EVENTS}}
+        if video.proxy_uri and frames:
+            with tempfile.TemporaryDirectory(prefix="hitfar-dx-") as tmp:
+                proxy = Path(tmp) / "proxy.mp4"
+                get_storage().download_file(video.proxy_uri, proxy)
+                keyframes = extract_keyframes(proxy, pose, frames)
 
     context = {
         "camera_role": video.camera_role.value,
@@ -185,10 +214,25 @@ def run_diagnosis(
         "units_note": "'% shoulder width' displacements are relative to shoulder width at address; "
                       "positive sway = toward the target.",
     }
+    tags_text = "Current shot tags: " + (json.dumps(tags) if tags else "none set")
+    if followup:
+        history = history_messages(
+            [{"text": t.user_symptom_text, "output": t.output} for t in earlier],
+            "Swing data:\n" + json.dumps(context, indent=1)
+            + "\n(Key frames were shown when this conversation started; they are not repeated.)",
+        )
+        content = [{"type": "text", "text": tags_text},
+                   {"type": "text", "text": "Golfer's follow-up:\n" + symptom.strip()}]
+    else:
+        history = []
+        content = build_content(context, keyframes, symptom)
+        content.insert(1, {"type": "text", "text": tags_text})
+
     model = get_or_create_model(db, "claude-diagnosis", f"{s.diagnosis_model}+prompt-v{PROMPT_VERSION}", TASK_FAULTS,
                                 notes="Proposes faults from metrics + key frames; golfer confirms or rejects")
     dx = Diagnosis(
         swing_id=swing.id, user_symptom_text=symptom, model_id=model.id,
+        kind="followup" if followup else "diagnosis",
         rule_hits=[h.to_dict() for h in hits],
         inputs_snapshot={
             "pipeline_version": PIPELINE_VERSION,
@@ -196,12 +240,16 @@ def run_diagnosis(
             "events": events,
             "metrics": [m.__dict__ for m in metrics],
             "keyframes": [{"event": k["event"], "frame": k["frame"]} for k in keyframes],
+            "history_turns": len(history) // 2,
         },
         meta={"requested_model": s.diagnosis_model, "prompt_version": PROMPT_VERSION,
               "catalog_version": CATALOG_VERSION},
     )
     try:
-        res = call(system_prompt(), build_content(context, keyframes, symptom), output_schema())
+        if history:
+            res = call(system_prompt(), content, output_schema(), history=history)
+        else:
+            res = call(system_prompt(), content, output_schema())
     except claude_mod.NotConfigured:
         raise
     except claude_mod.DiagnosisError as e:
@@ -218,6 +266,36 @@ def run_diagnosis(
         for f in checked["faults"] if f["fault"] in BY_NAME
     }
     dx.meta = {**dx.meta, "served_model": res.model, "usage": res.usage}
+
+    to_set, skipped = plan_outcome(tags, res.output.outcome)
+    if to_set:
+        outcomes.set_outcome(db, swing, to_set, from_chat=to_set)  # commits; queues retraining as a tap does
+    if to_set or skipped:
+        dx.outcome_change = {
+            "set": to_set,
+            "previous": {f: (tags.get(f) or {}).get("value") for f in to_set},
+            "previous_ai": [f for f in to_set if (tags.get(f) or {}).get("set_by") == "chat"],
+            "skipped": skipped,
+            "quote": res.output.outcome.quote if res.output.outcome else None,
+            "undone": False,
+        }
     db.add(dx)
+    db.commit()
+    return dx
+
+
+def undo_outcome(db: Session, dx: Diagnosis, swing: Swing) -> Diagnosis:
+    """Put back the tags this turn replaced, for each one that still holds the chat's value (a tag
+    the golfer has changed since is left alone)."""
+    change = dx.outcome_change or {}
+    if not change.get("set") or change.get("undone"):
+        return dx
+    tags = _tags(db, swing.id)
+    values = {f: change["previous"].get(f) for f, v in change["set"].items()
+              if (tags.get(f) or {}).get("value") == v and tags[f]["set_by"] == "chat"}
+    if values:
+        restored_ai = [f for f in values if f in change.get("previous_ai", []) and values[f] is not None]
+        outcomes.set_outcome(db, swing, values, from_chat=restored_ai)
+    dx.outcome_change = {**change, "undone": True, "undone_fields": sorted(values)}
     db.commit()
     return dx

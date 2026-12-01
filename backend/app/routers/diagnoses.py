@@ -9,7 +9,15 @@ from app.auth import current_user, require_auth
 from app.db import get_db
 from app.diagnosis import claude as claude_mod
 from app.diagnosis.catalog import BY_NAME, FAULTS
-from app.diagnosis.service import current_events, current_metrics, inputs_hash, run_diagnosis
+from app.diagnosis.service import (
+    answered,
+    conversation,
+    current_events,
+    current_metrics,
+    inputs_hash,
+    run_diagnosis,
+    undo_outcome,
+)
 from app.models import Diagnosis, Label, Model, User
 from app.routers.swings import get_swing_or_404
 from app.schemas import DiagnoseIn, DiagnosisOut, FaultOut, ModelRef, VerdictIn
@@ -29,6 +37,8 @@ def _out(db: Session, dx: Diagnosis, current_hash: str) -> DiagnosisOut:
         model=ModelRef.model_validate(model) if model else None,
         served_model=(dx.meta or {}).get("served_model"),
         stale=snap.get("inputs_hash") != current_hash,
+        kind=dx.kind or "diagnosis",
+        outcome_change=dx.outcome_change,
     )
 
 
@@ -64,11 +74,23 @@ def create_diagnosis(swing_id: uuid.UUID, body: DiagnoseIn, db: Session = Depend
     swing = get_swing_or_404(db, swing_id, user)
     if len(body.symptom_text) > 2000:
         raise HTTPException(400, "symptom text is too long (max 2000 characters)")
+    if not body.fresh and not body.symptom_text.strip() and answered(conversation(db, swing.id)):
+        raise HTTPException(400, "type a follow-up question")
     try:
-        dx = run_diagnosis(db, swing, body.symptom_text)
+        dx = run_diagnosis(db, swing, body.symptom_text, fresh=body.fresh)
     except claude_mod.NotConfigured as e:
         raise HTTPException(503, f"Diagnosis is not configured: {e}") from None
     return _out(db, dx, _current_hash(db, swing.id))
+
+
+@router.post("/diagnoses/{diagnosis_id}/outcome/undo", response_model=DiagnosisOut)
+def undo_outcome_tags(diagnosis_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Undo the shot-outcome tags a chat turn set."""
+    dx = db.get(Diagnosis, diagnosis_id)
+    if dx is None:
+        raise HTTPException(404, "diagnosis not found")
+    swing = get_swing_or_404(db, dx.swing_id, user)
+    return _out(db, undo_outcome(db, dx, swing), _current_hash(db, swing.id))
 
 
 @router.put("/diagnoses/{diagnosis_id}/faults/{fault}", response_model=DiagnosisOut)

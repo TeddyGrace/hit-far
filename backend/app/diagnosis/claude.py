@@ -3,6 +3,7 @@
 import json
 import os
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -38,12 +39,24 @@ class CannotAssess(BaseModel):
     reason: str
 
 
+class OutcomeFromChat(BaseModel):
+    """Shot-outcome tags the golfer's message states for this shot (null = not stated)."""
+
+    shape: Literal["slice", "fade", "straight", "draw", "hook"] | None = None
+    start_line: Literal["left", "straight", "right"] | None = None
+    contact: Literal["fat", "solid", "thin"] | None = None
+    # True only when the golfer says a tag they set themselves is wrong or asks to change it.
+    replaces_golfer_tag: bool = False
+    quote: str | None = None  # the golfer's words that state it
+
+
 class DiagnosisOutput(BaseModel):
     summary: str
     faults: list[ProposedFault]
     cannot_assess: list[CannotAssess]
     suggested_checks: list[str]
     narrative: str
+    outcome: OutcomeFromChat | None = None
 
 
 @dataclass
@@ -63,7 +76,9 @@ def is_configured() -> bool:
 
 
 def call_claude(system: str, content: list[dict], schema: dict, client=None,
-                output_model: type[BaseModel] = DiagnosisOutput) -> ClaudeResult:
+                output_model: type[BaseModel] = DiagnosisOutput, history: list[dict] | None = None) -> ClaudeResult:
+    """`content` is the latest user turn; `history` holds earlier turns of the same conversation
+    (alternating user/assistant messages, oldest first)."""
     import anthropic
 
     if client is None and not is_configured():
@@ -81,7 +96,7 @@ def call_claude(system: str, content: list[dict], schema: dict, client=None,
             thinking={"type": "adaptive"},
             output_config={"effort": s.diagnosis_effort, "format": {"type": "json_schema", "schema": schema}},
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": content}],
+            messages=[*(history or []), {"role": "user", "content": content}],
             **extra,
         )
     except anthropic.AuthenticationError as e:

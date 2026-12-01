@@ -97,6 +97,8 @@ class ShotOutcomeOut(ORM):
     face_angle: float | None
     carry: float | None
     offline: float | None
+    # Tag fields the swing chat set from the golfer's words (not a tap).
+    ai_fields: list[str] | None = None
     updated_at: datetime
 
 
@@ -247,6 +249,9 @@ class FaultOut(BaseModel):
 
 class DiagnoseIn(BaseModel):
     symptom_text: str = ""
+    # False: continue the swing's latest conversation when there is one (a follow-up).
+    # True: start over with a full diagnosis (key frames resent).
+    fresh: bool = False
 
 
 class VerdictIn(BaseModel):
@@ -267,3 +272,5 @@ class DiagnosisOut(BaseModel):
     model: ModelRef | None
     served_model: str | None
     stale: bool
+    kind: str = "diagnosis"
+    outcome_change: dict | None = None

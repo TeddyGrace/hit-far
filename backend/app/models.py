@@ -228,6 +228,9 @@ class ShotOutcome(Base):
     face_angle: Mapped[float | None] = mapped_column(Float)
     carry: Mapped[float | None] = mapped_column(Float)
     offline: Mapped[float | None] = mapped_column(Float)
+    # Tag fields (shape, start_line, contact) whose value the swing chat set from the golfer's words
+    # rather than a tap. A tap on a field removes it from this list.
+    ai_fields: Mapped[list | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
@@ -385,6 +388,12 @@ class Diagnosis(Base):
     id: Mapped[uuid.UUID] = _pk()
     swing_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("swings.id", ondelete="CASCADE"), index=True)
     user_symptom_text: Mapped[str | None] = mapped_column(Text)
+    # A swing's diagnoses are one chat: "diagnosis" starts a conversation (with key frames),
+    # "followup" continues the latest one.
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="diagnosis", server_default="diagnosis")
+    # Shot-outcome tags this turn set: {"set": {field: value}, "previous": {field: value},
+    # "previous_ai": [field], "skipped": [{field, value, current}], "undone": bool}
+    outcome_change: Mapped[dict | None] = mapped_column(JSONB)
     predicted_faults: Mapped[dict | None] = mapped_column(JSONB)  # {fault_id: probability}
     model_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("models.id"))
     human_confirmed_faults: Mapped[dict | None] = mapped_column(JSONB)
