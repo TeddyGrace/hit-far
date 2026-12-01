@@ -246,7 +246,7 @@ export default function Models({ me }: { me: Me }) {
         {!admin && " The pose, event and club models are shared by every golfer, so only an admin trains or promotes them."}
       </p>
       {models && (
-        <div className="table-wrap"><table className="table">
+        <div className="table-wrap"><table className="table stack">
           <thead>
             <tr>
               <th>Task</th>
@@ -260,16 +260,16 @@ export default function Models({ me }: { me: Me }) {
           <tbody>
             {models.map((m) => (
               <tr key={m.id}>
-                <td>{m.task}</td>
-                <td>
+                <td data-label="Task">{m.task}</td>
+                <td className="stack-title">
                   {m.name}
                   {m.notes && <div className="muted small">{m.notes}</div>}
                 </td>
-                <td className="small">{m.version}</td>
-                <td>
+                <td className="small" data-label="Version">{m.version}</td>
+                <td data-label="Status">
                   <span className={`chip ${m.status === "active" ? "ok" : ""}`}>{m.status}</span>
                 </td>
-                <td>
+                <td data-label="Evaluation" className="stack-wide">
                   <EvalSummary m={m} />
                 </td>
                 <td className="actions">

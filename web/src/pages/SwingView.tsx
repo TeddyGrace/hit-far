@@ -463,7 +463,7 @@ export default function SwingView() {
                     />
                     All 8 events checked (optional: adds to training data)
                   </label>
-                  <table className="table events">
+                  <div className="table-wrap"><table className="table events">
                     <tbody>
                       {EVENT_TYPES.map((et, i) => {
                         const ev = swing.events.find((e) => e.event_type === et);
@@ -500,7 +500,7 @@ export default function SwingView() {
                         );
                       })}
                     </tbody>
-                  </table>
+                  </table></div>
                 </section>
 
                 <section>

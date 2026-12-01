@@ -118,7 +118,7 @@ export default function Users({ me }: { me: Me }) {
           </div>
         )}
         {invites.length > 0 && (
-          <div className="table-wrap"><table className="table">
+          <div className="table-wrap"><table className="table stack">
             <thead>
               <tr>
                 <th>Created</th>
@@ -130,13 +130,13 @@ export default function Users({ me }: { me: Me }) {
             <tbody>
               {invites.map((i) => (
                 <tr key={i.id}>
-                  <td>{new Date(i.created_at).toLocaleDateString()}{i.created_by && <span className="muted"> by {i.created_by}</span>}</td>
-                  <td>
+                  <td className="stack-title">{new Date(i.created_at).toLocaleDateString()}{i.created_by && <span className="muted"> by {i.created_by}</span>}</td>
+                  <td data-label="Status">
                     {i.status === "open" && <span className="chip busy">open</span>}
                     {i.status === "used" && <span className="chip ok">joined as {i.used_by ?? "a removed user"}</span>}
                     {i.status === "expired" && <span className="muted">expired</span>}
                   </td>
-                  <td>{i.status === "used" ? "" : new Date(i.expires_at).toLocaleDateString()}</td>
+                  <td data-label="Expires">{i.status === "used" ? "" : new Date(i.expires_at).toLocaleDateString()}</td>
                   <td className="actions">
                     {i.status === "open" && (
                       <button className="link danger" onClick={() => revoke(i)}>Revoke</button>
@@ -174,7 +174,7 @@ export default function Users({ me }: { me: Me }) {
       {users === null ? (
         <p className="muted">Loading…</p>
       ) : (
-        <div className="table-wrap"><table className="table">
+        <div className="table-wrap"><table className="table stack">
           <thead>
             <tr>
               <th>Username</th>
@@ -190,14 +190,14 @@ export default function Users({ me }: { me: Me }) {
               const self = u.username === me.username;
               return (
                 <tr key={u.id}>
-                  <td>
+                  <td className="stack-title">
                     {u.username}
                     {self && <span className="muted"> (you)</span>}
                   </td>
-                  <td>{u.is_admin ? <span className="chip ok">admin</span> : <span className="muted">golfer</span>}</td>
-                  <td>{u.handedness ?? <span className="muted">default</span>}</td>
-                  <td className="num">{u.num_sessions}</td>
-                  <td>{new Date(u.created_at).toLocaleDateString()}</td>
+                  <td data-label="Role">{u.is_admin ? <span className="chip ok">admin</span> : <span className="muted">golfer</span>}</td>
+                  <td data-label="Hand">{u.handedness ?? <span className="muted">default</span>}</td>
+                  <td className="num" data-label="Sessions">{u.num_sessions}</td>
+                  <td data-label="Created">{new Date(u.created_at).toLocaleDateString()}</td>
                   <td className="actions">
                     <button className="link" onClick={() => resetPassword(u)}>
                       Reset password

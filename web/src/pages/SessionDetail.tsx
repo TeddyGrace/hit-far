@@ -195,7 +195,7 @@ export default function SessionDetail() {
       {session.videos.length === 0 ? (
         <p className="muted">No videos yet.</p>
       ) : (
-        <div className="table-wrap"><table className="table">
+        <div className="table-wrap"><table className="table stack">
           <thead>
             <tr>
               <th>File</th>
@@ -209,7 +209,7 @@ export default function SessionDetail() {
           <tbody>
             {session.videos.map((v) => (
               <tr key={v.id}>
-                <td>
+                <td className="stack-title">
                   {v.swing_id && v.job?.status === "done" ? (
                     <Link to={`/swings/${v.swing_id}`}>{v.original_filename}</Link>
                   ) : (
@@ -222,16 +222,16 @@ export default function SessionDetail() {
                     </details>
                   )}
                 </td>
-                <td>{v.camera_role.replace(/_/g, " ")}</td>
-                <td>
+                <td data-label="Camera">{v.camera_role.replace(/_/g, " ")}</td>
+                <td data-label="Frames">
                   {v.num_frames != null
                     ? `${v.num_frames} @ ${v.fps?.toFixed(0)} fps · ${v.width}×${v.height}`
                     : "—"}
                 </td>
-                <td>
+                <td data-label="Status">
                   <StatusChip v={v} />
                 </td>
-                <td>
+                <td data-label="Shot outcome" className="stack-wide">
                   {v.swing_id && <OutcomeChips swingId={v.swing_id} outcome={v.outcome} />}
                 </td>
                 <td className="actions">

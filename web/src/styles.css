@@ -36,6 +36,7 @@
   }
 }
 * { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); }
 a { color: var(--accent); }
 h1 { font-size: 1.4rem; margin: 0.4rem 0 1rem; }
@@ -298,6 +299,8 @@ dialog.confirm::backdrop { background: rgba(0,0,0,0.45); }
 /* Touch: bigger targets for the things tapped at the range */
 @media (pointer: coarse) {
   button, select, input { min-height: 44px; }
+  input[type="checkbox"], input[type="radio"] { min-height: 0; width: 1.25rem; height: 1.25rem; margin: 0; }
+  label.inline { min-height: 44px; }
   button.link { min-height: 44px; padding: 0 0.6rem; }
   button.chip.outcome { min-height: 44px; padding: 0.2rem 0.9rem; font-size: 0.9rem; }
   .outcome-group { gap: 0.4rem; }
@@ -331,3 +334,116 @@ dialog.confirm::backdrop { background: rgba(0,0,0,0.45); }
 .swing-details > summary { cursor: pointer; color: var(--muted); padding: 0.4rem 0; font-size: 0.9rem; }
 .swing-details[open] > summary { margin-bottom: 0.75rem; }
 @media (pointer: coarse) { .kbd-hint { display: none; } }
+
+/* ---------- Phones: one column, nothing wider than the screen ---------- */
+
+/* Long words and chips never push the page sideways */
+p.chip { white-space: normal; display: block; border-radius: 8px; padding: 0.35rem 0.6rem; }
+.analysis-grid { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.tabs { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.tab { white-space: nowrap; }
+.upload > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.upload progress { flex: 1; min-width: 4rem; }
+
+@media (pointer: coarse) {
+  /* iOS zooms into any field under 16px when it's focused */
+  input:not([type="checkbox"]):not([type="radio"]):not(.swing-name-input), select, textarea { font-size: 16px; }
+  .topbar > a.small { padding: 0.7rem 0.3rem; }
+  /* Timeline: bigger markers and a taller strip to tap */
+  .marker { font-size: 0.75rem; padding: 4px 6px; }
+  .timeline { padding-bottom: 2.25rem; }
+  .track::before { content: ""; position: absolute; left: -14px; right: -14px; top: -16px; bottom: -6px; }
+}
+
+@media (max-width: 700px) {
+  .topbar {
+    position: static;
+    padding: max(0.4rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.2rem
+      max(0.75rem, env(safe-area-inset-left));
+  }
+  .topbar nav { gap: 1.1rem; scrollbar-width: none; }
+  .page {
+    padding: 0.75rem max(0.75rem, env(safe-area-inset-right)) calc(1.5rem + env(safe-area-inset-bottom))
+      max(0.75rem, env(safe-area-inset-left));
+    overflow-x: clip;
+  }
+  .auth { padding: max(2rem, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      max(2rem, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .toasts { bottom: calc(1rem + env(safe-area-inset-bottom)); }
+  h1 { overflow-wrap: anywhere; }
+
+  /* Forms stack: one field per line, full-width buttons */
+  .row-form { gap: 0.6rem; }
+  .row-form > label:not(.inline) { flex: 1 1 100%; min-width: 0; }
+  .row-form > label:not(.inline) input, .row-form > label:not(.inline) select { width: 100%; }
+  .row-form > button { flex: 1 1 100%; }
+  .row-form .grow { min-width: 0; }
+  .account-form { max-width: none; }
+
+  /* Swing page: the video stays pinned at the top while you scroll to tag, read the takeaway or the chat */
+  .swing-header { flex-wrap: wrap; gap: 0 1rem; }
+  .swing-header > h1 { min-width: 0; margin-bottom: 0.25rem; }
+  .swing-name-input { flex: 1 1 100%; width: 100%; margin-bottom: 0.25rem; }
+  .swing-layout { display: block; }
+  .viewer { display: contents; }
+  .video-wrap {
+    position: sticky; top: 0; top: env(safe-area-inset-top, 0px); z-index: 5;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  }
+  .video-wrap video { max-height: 40vh; max-height: 40svh; }
+  .side-col { margin-top: 0.75rem; }
+  .controls { gap: 0.4rem; }
+  .frame-info { flex-basis: 100%; margin-left: 0; }
+  .club-row > span { flex-basis: 100%; }
+  .takeaway-body button.primary { align-self: stretch; }
+  .next-bar > button { flex: 1 1 auto; }
+
+  /* Tag chips: even rows of equal buttons, label above */
+  .outcome-chips.full { align-items: stretch; }
+  .outcome-chips.full .outcome-group {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr)); gap: 0.4rem;
+  }
+  .outcome-chips.full .outcome-label { grid-column: 1 / -1; width: auto; }
+  .outcome-chips.full button.chip.outcome { width: 100%; text-align: center; }
+
+  /* Events table: drop the # column, let names wrap */
+  .table.events td:first-child { display: none; }
+  .table.events th, .table.events td { padding: 0.3rem 0.35rem; }
+  .table.events td.actions button.link { padding: 0 0.45rem; }
+  .table.metrics td:first-child { overflow-wrap: anywhere; }
+
+  /* Chat: full-width send */
+  .chat-panel { padding: 0.75rem 0.65rem; }
+  .chat-composer .controls > button.primary { flex: 1 1 auto; }
+  .bubble.user { max-width: 92%; }
+
+  /* Lists (sessions, swings, models, users): each row becomes a card */
+  .table.stack, .table.stack tbody, .table.stack tr, .table.stack td { display: block; width: 100%; }
+  .table.stack { background: none; border-radius: 0; overflow: visible; }
+  .table.stack thead { display: none; }
+  .table.stack tr {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 0.5rem 0.75rem; margin-bottom: 0.6rem;
+  }
+  .table.stack td { border: none; padding: 0.2rem 0; text-align: left; overflow-wrap: anywhere; }
+  .table.stack td[data-label] { position: relative; padding-left: 6.5rem; min-height: 1.6rem; }
+  .table.stack td[data-label]::before {
+    content: attr(data-label); position: absolute; left: 0; top: 0.2rem; width: 6rem;
+    color: var(--muted); font-size: 0.8rem; line-height: 1.4;
+  }
+  .table.stack td.stack-wide[data-label] { padding-left: 0; padding-top: 1.35rem; }
+  .table.stack td.stack-title { font-weight: 600; font-size: 1rem; }
+  .table.stack td.stack-title a { display: inline-block; padding: 0.35rem 0; }
+  .table.stack td.num { text-align: left; }
+  .table.stack td.actions { white-space: normal; display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.25rem;
+    border-top: 1px solid var(--border); padding-top: 0.35rem; }
+  .table.stack td.actions button.link:first-child { padding-left: 0; }
+  .table.stack td:empty { display: none; }
+
+  .impact-pair { gap: 0.5rem; }
+  .progress-row { grid-template-columns: 6.5rem 1fr auto; }
+  .invite-link { flex-wrap: wrap; }
+  .invite-link input { flex: 1 1 100%; }
+  .invite-link button { flex: 1 1 auto; }
+  dialog.confirm .confirm-actions > button { flex: 1 1 auto; }
+}

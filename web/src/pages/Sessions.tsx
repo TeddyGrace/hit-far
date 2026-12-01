@@ -85,7 +85,7 @@ export default function Sessions() {
           </ol>
         </section>
       ) : (
-        <div className="table-wrap"><table className="table">
+        <div className="table-wrap"><table className="table stack">
           <thead>
             <tr>
               <th>Date</th>
@@ -100,15 +100,15 @@ export default function Sessions() {
           <tbody>
             {sessions.map((s) => (
               <tr key={s.id}>
-                <td>
+                <td className="stack-title">
                   <Link to={`/sessions/${s.id}`}>{new Date(s.recorded_at).toLocaleDateString()}</Link>
                 </td>
-                <td>{s.name ?? "—"}</td>
-                <td>{s.location ?? "—"}</td>
-                <td>{s.club_used ?? "—"}</td>
-                <td>{s.num_videos}</td>
-                <td>{s.num_swings}</td>
-                <td className="muted">{s.notes}</td>
+                <td data-label="Name">{s.name ?? "—"}</td>
+                <td data-label="Location">{s.location ?? "—"}</td>
+                <td data-label="Club">{s.club_used ?? "—"}</td>
+                <td data-label="Videos">{s.num_videos}</td>
+                <td data-label="Swings">{s.num_swings}</td>
+                <td className="muted" data-label="Notes">{s.notes}</td>
               </tr>
             ))}
           </tbody>
