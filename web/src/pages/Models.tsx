@@ -185,8 +185,9 @@ export default function Models({ me }: { me: Me }) {
           Trains a BiLSTM on GolfDB's 1,400 labelled swings plus any swings you marked "events reviewed" (
           {reviewed ?? "…"} so far; optional). Runs on the <code>hit-far-trainer</code> service; the first run is
           queued automatically on deploy, downloads GolfDB and extracts pose for every clip (cached afterwards), so
-          expect it to take a while. A new model goes live automatically when it beats the rules (and the current
-          model) on held-out swings, and every swing is re-detected with it.
+          expect it to take a while. After that it retrains by itself every few changes: swings marked or unmarked
+          "events reviewed", and event fixes on reviewed swings. A new model goes live automatically when it beats the
+          rules (and the current model) on held-out swings, and every swing is re-detected with it.
         </p>
         {admin && <div className="controls">
           <button

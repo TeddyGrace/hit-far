@@ -13,16 +13,17 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import jobs
 from app.config import get_settings
 from app.resources import available_cpus
-from app.models import EVENT_ORDER, Dataset, DatasetSource, Label, Model, ModelStatus, Swing
+from app.models import EVENT_ORDER, Dataset, DatasetSource, Job, Label, Model, ModelStatus, Swing
 from app.pipeline import events as rule_events
 from app.pipeline.registry import TASK_EVENTS
 from app.pipeline.run import (
+    EVENT_LABEL_TASK,
     active_event_model,
     effective_events,
     handedness_for_session,
@@ -39,6 +40,7 @@ log = logging.getLogger(__name__)
 MODEL_NAME = "event-bilstm"
 REVIEW_LABEL_TASK = "event_review"
 TEST_SPLIT = 1  # GolfDB split held out for evaluation (never trained on)
+AUTO_CONFIG = {"epochs": 40, "golfdb": True}  # what hands-off runs (first and retrains) use
 
 
 @dataclass
@@ -270,6 +272,50 @@ def auto_promote(db: Session, m: Model) -> bool:
     db.commit()
     log.info("auto-promoted %s %s (face-on PCE %.3f vs rules %.3f)", m.name, m.version, mine, rules)
     return True
+
+
+# --- Hands-off retraining ----------------------------------------------------------------------
+
+
+def changes_since_training(db: Session) -> int:
+    """Changes to the event model's own-swing training data since the last run was queued (whatever
+    became of it): swings marked or unmarked "events reviewed", and event fixes on reviewed swings.
+    Fixes on unreviewed swings don't count: those swings aren't training data until reviewed."""
+    last = db.scalar(select(Job.created_at).where(Job.type == jobs.JOB_TRAIN_EVENTS)
+                     .order_by(Job.created_at.desc()).limit(1))
+    since = (lambda q: q.where(Label.created_at > last)) if last is not None else (lambda q: q)
+    reviews = db.scalar(since(select(func.count()).select_from(Label)
+                              .where(Label.task == REVIEW_LABEL_TASK, Label.target_type == "swing")))
+    reviewed = reviewed_swing_ids(db)
+    fixes = db.scalar(since(select(func.count()).select_from(Label)
+                            .where(Label.task == EVENT_LABEL_TASK, Label.target_type == "swing",
+                                   Label.target_id.in_(reviewed)))) if reviewed else 0
+    return int(reviews or 0) + int(fixes or 0)
+
+
+def should_train(db: Session) -> tuple[bool, int]:
+    """Retrain once there are `events_retrain_every` changes since the last run, unless a run is
+    already queued or running. A failed run is retried the same way: once the data has grown."""
+    n = changes_since_training(db)
+    if jobs.pending(db, jobs.JOB_TRAIN_EVENTS):
+        return False, n
+    return n >= get_settings().events_retrain_every, n
+
+
+def queue_training(db: Session) -> Job:
+    job = jobs.enqueue(db, jobs.JOB_TRAIN_EVENTS, {"config": dict(AUTO_CONFIG), "auto": True})
+    job.max_attempts = 2  # a failed multi-hour run shouldn't loop; pose extraction is cached anyway
+    return job
+
+
+def maybe_queue_training(db: Session) -> Job | None:
+    ok, n = should_train(db)
+    if not ok:
+        return None
+    job = queue_training(db)
+    db.commit()
+    log.info("queued event model training: %d changes since the last run", n)
+    return job
 
 
 # --- Entry point (trainer job) -----------------------------------------------------------------

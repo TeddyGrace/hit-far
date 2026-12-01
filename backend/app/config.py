@@ -66,14 +66,22 @@ class Settings(BaseSettings):
 
     # Outcome models: retrain after this many outcome tags/edits. The LLM "explain in words" button
     # is off by default; the models, not the LLM, produce the findings.
-    outcome_retrain_every: int = 5
+    outcome_retrain_every: int = 3
     outcome_llm_explain: bool = False
 
-    # Club detector (stage 2): once its data gate is met, retrain after this many new shaft checks.
-    club_retrain_every: int = 25
+    # Club detector (stage 2): once its data gate is met, retrain after this many new shaft checks,
+    # or after this many new swings (at least a quarter more than the last run saw, so a large library
+    # isn't retrained for every handful of swings).
+    club_retrain_every: int = 10
+    club_retrain_new_swings: int = 5
 
-    # On API start, queue housekeeping jobs: metric recompute after a formula change, and the first
-    # event-model training run if no trained event model exists yet.
+    # Event model: retrain on its own after this many changes to its training data since the last
+    # run (a swing marked or unmarked "events reviewed", or an event fix on a reviewed swing).
+    # Unreviewed swings aren't training data, so new swings alone don't trigger it.
+    events_retrain_every: int = 3
+
+    # On API start, queue housekeeping jobs: metric recompute after a formula change, the first
+    # event-model training run if no trained event model exists yet, and any retrain that's due.
     auto_start_jobs: bool = True
 
     # Worker

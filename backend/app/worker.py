@@ -102,7 +102,23 @@ def run_once(role: str = "worker") -> bool:
         with Session() as db:
             jobs.finish(db, job_id)
         log.info("job %s done", job_id)
+    if type_ in (jobs.JOB_TRAIN_EVENTS, jobs.JOB_TRAIN_CLUB):
+        _queue_follow_up_training(type_)
     return True
+
+
+def _queue_follow_up_training(type_: str) -> None:
+    """Data that arrived while a training run was queued or running didn't trigger a run (one was
+    pending), so check again once it has finished or failed."""
+    try:
+        with get_sessionmaker()() as db:
+            if type_ == jobs.JOB_TRAIN_EVENTS:
+                from app.training.train_events import maybe_queue_training
+            else:
+                from app.training.train_club import maybe_queue_training
+            maybe_queue_training(db)
+    except Exception:
+        log.exception("follow-up training check failed")
 
 
 def main() -> None:

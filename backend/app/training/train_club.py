@@ -151,8 +151,9 @@ def should_train(db: Session, cfg: ClubTrainConfig | None = None) -> tuple[bool,
     last = _last_training_counts(db)
     if last is None:
         return True, st
-    more_labels = st["labelled_frames"] - last.get("labelled_frames", 0) >= get_settings().club_retrain_every
-    more_swings = st["swings"] >= last.get("swings", 0) + max(5, last.get("swings", 0) // 2)
+    s = get_settings()
+    more_labels = st["labelled_frames"] - last.get("labelled_frames", 0) >= s.club_retrain_every
+    more_swings = st["swings"] >= last.get("swings", 0) + max(s.club_retrain_new_swings, last.get("swings", 0) // 4)
     return more_labels or more_swings, st
 
 

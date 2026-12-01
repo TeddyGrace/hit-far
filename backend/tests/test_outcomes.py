@@ -116,13 +116,16 @@ def fast_cv(monkeypatch):
 
 
 def test_tagging_trains_and_promotes_automatically(authed, fast_cv):
+    from app.config import get_settings
+
+    every = get_settings().outcome_retrain_every
     swings = _make_swings(40)
     for i, (sid, shape) in enumerate(swings):
         r = authed.put(f"/api/swings/{sid}/outcome", json={"shape": shape, "contact": "solid"})
         assert r.status_code == 200 and r.json()["shape"] == shape
-        if i == 3:  # 4 changes: below the retrain threshold
+        if i == every - 2:  # one change short of the retrain threshold
             s = authed.get("/api/outcomes").json()
-            assert s["changes_since_training"] == 4 and s["training"] is None
+            assert s["changes_since_training"] == every - 1 and s["training"] is None
     assert worker.run_once("worker") is True  # the queued train_outcomes job
     assert worker.run_once("worker") is False
 
@@ -155,7 +158,7 @@ def test_tagging_trains_and_promotes_automatically(authed, fast_cv):
         active = db.get(Model, models[0]["id"])
         active.eval_metrics = {**active.eval_metrics, "kind": "logreg", "features": ["shoulders_open@impact"]}
         db.commit()
-    for sid, shape in swings[:5]:  # 5 edits -> retrain
+    for sid, shape in swings[:every]:  # enough edits -> retrain
         authed.put(f"/api/swings/{sid}/outcome", json={"start_line": "left"})
     assert worker.run_once("worker") is True
     versions = {m["version"]: m for m in authed.get("/api/models").json() if m["name"] == "outcome-slice"}

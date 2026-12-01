@@ -132,4 +132,7 @@ def set_reviewed(swing_id: uuid.UUID, body: ReviewIn, db: Session = Depends(get_
     db.add(Label(task=REVIEW_LABEL_TASK, target_type="swing", target_id=swing.id,
                  corrected_value={"reviewed": body.reviewed}))
     db.commit()
+    from app.training.train_events import maybe_queue_training
+
+    maybe_queue_training(db)  # the event model retrains by itself every few changes
     return swing_detail(db, swing)

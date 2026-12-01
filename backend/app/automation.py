@@ -64,13 +64,15 @@ def queue_startup_jobs(db: Session) -> list[str]:
     stale = [uid for uid in users_with_stale_models(db) if maybe_queue_training(db, uid, force=True)]
     if stale:
         queued.append(f"{jobs.JOB_TRAIN_OUTCOMES} x{len(stale)}")
-    # First event-model training: once, if nothing trained exists and no run was ever attempted
-    # (a failed run is not retried automatically; start it again from the Models page).
+    # Event model: the first training run, once, if nothing trained exists and no run was ever
+    # attempted; after that it retrains by itself as reviewed swings and event fixes come in (a
+    # failed run is retried the same way, once the data has grown).
+    from app.training import train_events
+
     trained = db.scalar(select(Model.id).where(Model.task == TASK_EVENTS, Model.checkpoint_uri.is_not(None)).limit(1))
     attempted = db.scalar(select(Job.id).where(Job.type == jobs.JOB_TRAIN_EVENTS).limit(1))
-    if trained is None and attempted is None:
-        job = jobs.enqueue(db, jobs.JOB_TRAIN_EVENTS, {"config": {"epochs": 40, "golfdb": True}})
-        job.max_attempts = 2
+    if (trained is None and attempted is None) or train_events.should_train(db)[0]:
+        train_events.queue_training(db)
         queued.append(jobs.JOB_TRAIN_EVENTS)
     db.commit()
     if queued:

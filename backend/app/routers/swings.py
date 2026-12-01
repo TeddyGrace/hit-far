@@ -177,6 +177,9 @@ def correct_event(swing_id: uuid.UUID, event_type: EventType, body: EventCorrect
     ))
     db.commit()
     recompute_metrics(db, swing)
+    from app.training.train_events import maybe_queue_training
+
+    maybe_queue_training(db)  # a fix on a reviewed swing is new event-model training data
     return swing_detail(db, swing)
 
 
