@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes, useNavigate } from "react-router-dom";
 import { api, Me, setUnauthorizedHandler } from "./api";
 import { UiProvider } from "./components/ui";
+import Account from "./pages/Account";
 import Analysis from "./pages/Analysis";
+import Join, { inviteToken } from "./pages/Join";
 import Login from "./pages/Login";
 import Models from "./pages/Models";
 import SessionDetail from "./pages/SessionDetail";
@@ -20,7 +22,16 @@ export default function App() {
     api.me().then(setMe, () => setMe(null));
   }, []);
 
+  // An invite link (/join#token) shows the sign-up form, whether or not someone is signed in here.
+  const [invite, setInvite] = useState<string | null>(inviteToken);
+
   if (me === undefined) return <div className="page muted">Loading…</div>;
+  if (invite)
+    return (
+      <Join token={invite} me={me}
+        onJoined={(m) => { setInvite(null); setMe(m); navigate("/"); }}
+        onLogout={async () => { await api.logout(); setMe(null); }} />
+    );
   if (me === null) return <Login onLogin={setMe} />;
 
   return (
@@ -37,7 +48,9 @@ export default function App() {
           <NavLink to="/models">Models</NavLink>
           {me.is_admin && <NavLink to="/users">Users</NavLink>}
         </nav>
-        <span className="muted small">{me.username}</span>
+        <NavLink to="/account" className="small" title="Your account">
+          {me.username}
+        </NavLink>
         <button
           className="link"
           onClick={async () => {
@@ -55,7 +68,8 @@ export default function App() {
           <Route path="/sessions/:id" element={<SessionDetail />} />
           <Route path="/swings/:id" element={<SwingView />} />
           <Route path="/analysis" element={<Analysis />} />
-          <Route path="/models" element={<Models />} />
+          <Route path="/models" element={<Models me={me} />} />
+          <Route path="/account" element={<Account me={me} onChange={setMe} />} />
           {me.is_admin && <Route path="/users" element={<Users me={me} />} />}
           <Route path="*" element={<p>Not found. <Link to="/">Back to sessions</Link></p>} />
         </Routes>

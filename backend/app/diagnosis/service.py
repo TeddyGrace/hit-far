@@ -27,7 +27,13 @@ from app.pipeline.landmarks import CONNECTIONS
 from app.pipeline.metrics import PIPELINE_VERSION
 from app.pipeline.posedata import PoseData
 from app.pipeline.registry import get_or_create_model
-from app.pipeline.run import event_corrections, latest_pose_sequence, load_pose, predicted_events
+from app.pipeline.run import (
+    event_corrections,
+    handedness_for_session,
+    latest_pose_sequence,
+    load_pose,
+    predicted_events,
+)
 from app.storage import get_storage
 
 TASK_FAULTS = "fault_diagnosis"
@@ -170,7 +176,7 @@ def run_diagnosis(
 
     context = {
         "camera_role": video.camera_role.value,
-        "golfer_handedness": s.golfer_handedness,
+        "golfer_handedness": handedness_for_session(db, swing.session_id),
         "fps": video.fps,
         "num_frames": num_frames,
         "events": events,

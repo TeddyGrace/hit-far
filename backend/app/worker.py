@@ -46,6 +46,10 @@ def run_job(job_id: uuid.UUID, type_: str, payload: dict) -> None:
             maybe_queue_training(db)  # more swings may open the club detector's data gate
         elif type_ == jobs.JOB_DETECT_EVENTS:
             redetect_events(db, uuid.UUID(payload["swing_id"]))
+            if payload.get("retrain_user"):  # the last swing of a handedness change
+                from app.outcomes.service import maybe_queue_training
+
+                maybe_queue_training(db, uuid.UUID(payload["retrain_user"]), force=True)
         elif type_ == jobs.JOB_RECOMPUTE_METRICS:
             recompute_all_metrics(db, on_stage=on_stage)
             from app.outcomes.service import queue_training_all

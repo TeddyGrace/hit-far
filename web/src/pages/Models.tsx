@@ -1,6 +1,6 @@
 import { useUi } from "../components/ui";
 import { useCallback, useEffect, useState } from "react";
-import { api, ClubTrainingStatus, EvalResult, ModelInfo, TrainingJob } from "../api";
+import { api, ClubTrainingStatus, EvalResult, Me, ModelInfo, TrainingJob } from "../api";
 
 const pct = (r?: EvalResult) => (r && r.pce != null ? `${(r.pce * 100).toFixed(1)}%` : "—");
 
@@ -132,7 +132,8 @@ function EvalSummary({ m }: { m: ModelInfo }) {
   );
 }
 
-export default function Models() {
+export default function Models({ me }: { me: Me }) {
+  const admin = me.is_admin;
   const ui = useUi();
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [runs, setRuns] = useState<TrainingJob[]>([]);
@@ -187,7 +188,7 @@ export default function Models() {
           expect it to take a while. A new model goes live automatically when it beats the rules (and the current
           model) on held-out swings, and every swing is re-detected with it.
         </p>
-        <div className="controls">
+        {admin && <div className="controls">
           <button
             type="submit"
             disabled={!!eventRunning}
@@ -201,7 +202,7 @@ export default function Models() {
           })}>
             Re-run events on all swings
           </button>
-        </div>
+        </div>}
         <RunsTable runs={eventRuns} />
       </section>
 
@@ -227,20 +228,21 @@ export default function Models() {
             )}
           </p>
         )}
-        <div className="controls">
+        {admin && <div className="controls">
           <button
             disabled={!!clubRunning || !clubStatus?.ready}
             onClick={() => act(() => api.startClubTraining(), "Club detector training queued")}
           >
             {clubRunning ? "Training in progress…" : "Train club detector"}
           </button>
-        </div>
+        </div>}
         <RunsTable runs={clubRuns} />
       </section>
 
       <p className="muted small">
         Every pose, event and diagnosis output records the model that produced it. Promoting a model makes it active
         for its task; the previous one is kept (deprecated) and can be promoted back.
+        {!admin && " The pose, event and club models are shared by every golfer, so only an admin trains or promotes them."}
       </p>
       {models && (
         <div className="table-wrap"><table className="table">
@@ -270,7 +272,7 @@ export default function Models() {
                   <EvalSummary m={m} />
                 </td>
                 <td className="actions">
-                  {m.status !== "active" && m.task === "event_segmentation" && (
+                  {admin && m.status !== "active" && m.task === "event_segmentation" && (
                     <button
                       className="link"
                       onClick={async () => {
@@ -290,7 +292,7 @@ export default function Models() {
                       Promote
                     </button>
                   )}
-                  {m.status !== "active" && m.task === "club_tracking" && (
+                  {admin && m.status !== "active" && m.task === "club_tracking" && (
                     <button
                       className="link"
                       onClick={async () => {

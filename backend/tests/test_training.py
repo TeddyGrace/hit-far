@@ -153,7 +153,7 @@ def test_reviewed_swings_become_training_data(authed, sample_video, fake_pose): 
     from app.training.train_events import user_samples
 
     with get_sessionmaker()() as db:
-        samples = user_samples(db, "right")
+        samples = user_samples(db)
     assert len(samples) == 1 and samples[0].source == "self" and len(samples[0].events) == 8
 
     authed.put(f"/api/swings/{swing_id}/review", json={"reviewed": False})

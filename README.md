@@ -82,20 +82,24 @@ The integration tests run the real upload → worker → ffmpeg proxy → events
 
 ## Users
 
-A few golfers can share one deployment. Everyone logs in with a username and password. Passwords are stored as salted scrypt hashes. There is no sign-up page: users are managed from the command line on the API service (for example `railway ssh`; the container starts in `/app/backend`):
+A few golfers can share one deployment. Everyone logs in with a username and password. Passwords are stored as salted scrypt hashes. There is no open sign-up.
 
-```sh
-python -m app.users list
-python -m app.users add alice      # prompts for the password (8+ characters)
-python -m app.users passwd alice
-python -m app.users delete alice   # refused while alice still owns sessions
-```
+- **Inviting a golfer:** an admin opens the **Users** page and clicks **Create invite link**. The link works once, for 7 days. The golfer opens it, picks a username and password, and is signed in with their own empty account. Only the token's SHA-256 is stored, and the token lives in the link's `#fragment`, so it never reaches a server log. Open invites can be revoked from the same page.
+- **Account page:** every golfer can change their own password (other browsers signed in as them are signed out) and set the hand they swing with. Changing hands re-detects events and recomputes metrics for that golfer's swings, then retrains their outcome models.
+- **Admins** can also add users directly, reset passwords and remove users on the Users page, or from the command line on the API service (for example `railway ssh`; the container starts in `/app/backend`):
 
-- **First start:** when no users exist yet, the API creates `OWNER_USERNAME` (default `owner`) with `APP_PASSWORD` and gives it every existing session and outcome model. After that, `APP_PASSWORD` is not used; change the password with `passwd`.
+  ```sh
+  python -m app.users list
+  python -m app.users add alice      # prompts for the password (8+ characters)
+  python -m app.users passwd alice
+  python -m app.users delete alice   # refused while alice still owns sessions
+  ```
+
+- **First start:** when no users exist yet, the API creates `OWNER_USERNAME` (default `owner`) with `APP_PASSWORD` and gives it every existing session and outcome model. After that, `APP_PASSWORD` is not used; change the password on the Account page.
 - **Locked out of the owner account:** set `OWNER_PASSWORD_RESET` (8+ characters) on the API service. Each start then sets the first user's password to it and logs that user's username. Log in, then delete the variable.
-- **What is private:** each user sees only their own sessions, videos, swings, outcome tags, diagnoses and outcome models. Outcome models are trained per golfer, never on pooled swings, because each golfer's faults are their own.
-- **What is shared:** the pose, event and club models learn from everyone's swings, so more golfers means more training data for them. Anyone can see and promote the shared models.
-- **Handedness** is still one setting (`GOLFER_HANDEDNESS`) for the whole deployment.
+- **What is private:** each user sees only their own sessions, videos, swings, outcome tags, diagnoses and outcome models. Outcome models are trained per golfer, never on pooled swings, because each golfer's faults are their own. Duplicate uploads are refused per golfer: two golfers can upload the same clip, and each gets their own copy.
+- **What is shared:** the pose, event and club models learn from everyone's swings, so more golfers means more training data for them. Everyone can see them on the Models page; only an admin can train, promote or re-run them.
+- **Handedness** is per golfer (Account page). `GOLFER_HANDEDNESS` is the default for golfers who haven't picked one.
 
 ## Outcome models: what in your swing predicts your slice?
 
