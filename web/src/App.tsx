@@ -25,8 +25,8 @@ export default function App() {
   // An invite link (/join#token) shows the sign-up form, whether or not someone is signed in here.
   const [invite, setInvite] = useState<string | null>(inviteToken);
 
-  if (me === undefined) return <div className="page muted">Loading…</div>;
-  if (invite)
+  if (me === undefined) return <div className="auth muted">Loading…</div>;
+  if (invite !== null)
     return (
       <Join token={invite} me={me}
         onJoined={(m) => { setInvite(null); setMe(m); navigate("/"); }}

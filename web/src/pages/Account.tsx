@@ -1,5 +1,7 @@
 import { FormEvent, useState } from "react";
 import { api, Handedness, Me } from "../api";
+import { sentence } from "../components/AuthShell";
+import PasswordFields, { passwordsReady } from "../components/PasswordFields";
 import { useUi } from "../components/ui";
 
 /** Your own account: the hand you swing with, and your password. */
@@ -30,10 +32,7 @@ export default function Account({ me, onChange }: { me: Me; onChange: (me: Me) =
 
   async function changePassword(e: FormEvent) {
     e.preventDefault();
-    if (next !== again) {
-      setPwError("The two new passwords don't match.");
-      return;
-    }
+    if (!passwordsReady(next, again)) return;
     setBusy(true);
     setPwError(null);
     try {
@@ -43,7 +42,7 @@ export default function Account({ me, onChange }: { me: Me; onChange: (me: Me) =
       setAgain("");
       ui.toast("Password changed. Other browsers signed in as you are now signed out.");
     } catch (err) {
-      setPwError((err as Error).message);
+      setPwError(sentence((err as Error).message));
     } finally {
       setBusy(false);
     }
@@ -72,22 +71,14 @@ export default function Account({ me, onChange }: { me: Me; onChange: (me: Me) =
 
       <form className="card account-form" onSubmit={changePassword}>
         <h2>Change password</h2>
-        <label>
-          Current password
+        <label className="field">
+          <span className="field-label">Current password</span>
           <input type="password" autoComplete="current-password" value={current}
             onChange={(e) => setCurrent(e.target.value)} />
         </label>
-        <label>
-          New password
-          <input type="password" autoComplete="new-password" value={next} placeholder="at least 8 characters"
-            onChange={(e) => setNext(e.target.value)} />
-        </label>
-        <label>
-          New password again
-          <input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
-        </label>
+        <PasswordFields label="New password" password={next} confirm={again} onPassword={setNext} onConfirm={setAgain} />
         {pwError && <p className="error">{pwError}</p>}
-        <button type="submit" disabled={busy || !current || next.length < 8 || !again}>
+        <button type="submit" disabled={busy || !current || !passwordsReady(next, again)}>
           {busy ? "Changing…" : "Change password"}
         </button>
       </form>
