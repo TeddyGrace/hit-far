@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api, ApiError, Me } from "../api";
 import AuthShell, { sentence } from "../components/AuthShell";
+import PasswordFields, { passwordsReady } from "../components/PasswordFields";
 
 /** The invite link's token, from `/join#<token>`. It lives in the fragment so it never reaches a
  * server or proxy log; the page sends it in a request body instead. On /join with no token this
@@ -14,9 +15,8 @@ function leaveJoinPage() {
   window.history.replaceState(null, "", "/");
 }
 
-// Mirrors the server's rules (auth.username_problem / password_problem) so mistakes show while typing.
+// Mirrors the server's rule (auth.username_problem) so mistakes show while typing.
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{0,49}$/;
-const MIN_PASSWORD = 8;
 
 function usernameHint(raw: string): string | null {
   const name = raw.trim().toLowerCase();
@@ -37,7 +37,7 @@ export default function Join({ token, me, onJoined, onLogout }: {
   const [state, setState] = useState<"checking" | "ok" | "bad">(token ? "checking" : "bad");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [confirm, setConfirm] = useState("");
   const [usernameError, setUsernameError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,11 +48,11 @@ export default function Join({ token, me, onJoined, onLogout }: {
   }, [token, me]);
 
   const nameHint = usernameHint(username);
-  const shortPassword = password.length > 0 && password.length < MIN_PASSWORD;
+  const ready = !!username.trim() && !nameHint && passwordsReady(password, confirm);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (nameHint || password.length < MIN_PASSWORD) return;
+    if (!ready) return;
     setBusy(true);
     setError(null);
     setUsernameError(null);
@@ -133,25 +133,10 @@ export default function Join({ token, me, onJoined, onLogout }: {
           </span>
         </label>
 
-        <label className="field">
-          <span className="field-label">Password</span>
-          <span className="password-row">
-            <input type={showPassword ? "text" : "password"} autoComplete="new-password" value={password}
-              aria-invalid={shortPassword} onChange={(e) => setPassword(e.target.value)} />
-            <button type="button" className="show-password" aria-pressed={showPassword}
-              onClick={() => setShowPassword((s) => !s)}>
-              {showPassword ? "Hide" : "Show"}
-            </button>
-          </span>
-          <span className={`field-hint ${shortPassword ? "error" : ""}`}>
-            {shortPassword
-              ? `${MIN_PASSWORD - password.length} more character${MIN_PASSWORD - password.length === 1 ? "" : "s"} needed.`
-              : `At least ${MIN_PASSWORD} characters.`}
-          </span>
-        </label>
+        <PasswordFields password={password} confirm={confirm} onPassword={setPassword} onConfirm={setConfirm} />
 
         {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" disabled={busy || !username.trim() || !!nameHint || password.length < MIN_PASSWORD}>
+        <button type="submit" disabled={busy || !ready}>
           {busy ? "Creating your account…" : "Create account"}
         </button>
         <p className="muted small auth-foot">
