@@ -12,6 +12,7 @@ from app.routers import (
     local_storage,
     models_registry,
     outcomes,
+    review,
     sessions,
     swings,
     training,
@@ -78,6 +79,7 @@ app.include_router(swings.router)
 app.include_router(models_registry.router)
 app.include_router(diagnoses.router)
 app.include_router(training.router)
+app.include_router(review.router)
 app.include_router(outcomes.router)
 app.include_router(users.router)
 app.include_router(local_storage.router)

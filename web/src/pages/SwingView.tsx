@@ -485,6 +485,12 @@ export default function SwingView() {
                               ) : ev?.confidence != null ? (
                                 <span className={`chip ${low ? "busy" : ""}`}>{ev.confidence.toFixed(2)}</span>
                               ) : null}
+                              {ev?.auto_accepted && (
+                                <button className="chip ok" onClick={() => seek(ev.frame_index)}
+                                  title="The model was sure, so this was accepted without a check. Go to the frame, then use set here to fix it.">
+                                  auto-accepted, tap to fix
+                                </button>
+                              )}
                             </td>
                             <td className="actions">
                               <button className="link small" onClick={() => correct(et, frame)} title="Set to current frame">

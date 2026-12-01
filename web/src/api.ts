@@ -1,4 +1,5 @@
 // Typed client for the FastAPI backend. Mirrors backend/app/schemas.py.
+import { localDayStart } from "./lib/review";
 
 export type CameraRole = "face_on" | "down_the_line" | "other";
 export type VideoStatus = "pending_upload" | "uploaded" | "preprocessed" | "failed";
@@ -103,7 +104,23 @@ export interface SwingEvent {
   predicted_frame_index: number | null;
   corrected: boolean;
   model: ModelRef | null;
+  /** Accepted without a human look because the model was sure; a fix overrides it. */
+  auto_accepted?: boolean;
 }
+export interface ReviewSwing {
+  swing_id: string;
+  session_id: string;
+  session_name: string | null;
+  name: string;
+  created_at: string;
+  reasons: string[];
+}
+export interface ReviewSummary {
+  count: number;
+  swings: ReviewSwing[];
+  untagged: { count: number; days: number; since: string; swings: ReviewSwing[] };
+}
+
 export interface Metric {
   metric_name: string;
   event_ref: EventType | null;
@@ -439,6 +456,8 @@ export const api = {
   deleteVideo: (videoId: string) => request<void>("DELETE", `/api/videos/${videoId}`),
 
   getSwing: (id: string) => request<SwingDetail>("GET", `/api/swings/${id}`),
+  getReview: () => request<ReviewSummary>("GET", `/api/review?day_start=${encodeURIComponent(localDayStart())}`),
+  acceptAllReview: () => request<{ accepted: number }>("POST", "/api/review/accept-all"),
   updateSwing: (id: string, body: { is_reference?: boolean; club_used?: string | null; name?: string }) =>
     request<SwingDetail>("PATCH", `/api/swings/${id}`, body),
   getPose: (id: string) => request<PoseFrames>("GET", `/api/swings/${id}/pose`),

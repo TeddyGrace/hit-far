@@ -22,7 +22,7 @@ import random
 import tempfile
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -81,6 +81,8 @@ class ClubTrainConfig:
     patience: int = 4
     seed: int = 0
     human_weight: int = 5  # oversampling factor for your labelled frames
+    # Oversampling factor for auto-accepted shaft frames (app.review): training only, never a trigger.
+    auto_weight: int = field(default_factory=lambda: get_settings().auto_accept_club_weight)
     max_frames_per_swing: int = 150
     max_samples: int = 12000
     # The data gate.
@@ -187,6 +189,7 @@ class SwingData:
     head: np.ndarray  # (N, 2) clubhead label in crop pixels, NaN = none
     human: np.ndarray  # (N,) bool: your label (vs a pseudo-label)
     line: club_mod.ShaftTrack  # raw line-tracker output (no corrections)
+    auto: np.ndarray | None = None  # (N,) bool: auto-accepted shaft check (app.review), not yours
 
 
 def _line_track(db: Session, swing_id, proxy: Path, pose, window) -> club_mod.ShaftTrack:
@@ -259,8 +262,13 @@ def _build_cache(db: Session, swing_id, labels: dict[int, dict], cfg: ClubTrainC
 
 def swing_data(db: Session, swing_id, split: str, cfg: ClubTrainConfig, tmp: Path) -> SwingData | None:
     """Crops are cached in the bucket per pose sequence; labels are applied fresh each run."""
+    from app.review import club_auto_frames
+
     st = get_storage()
     labels = club_labels(db, swing_id)
+    # Auto-accepted shaft checks; held-out swings use your checks only.
+    auto = club_auto_frames(db, swing_id) if split == "train" else {}
+    wanted = set(labels) | set(auto)
     seq = latest_pose_sequence(db, swing_id)
     if seq is None:
         return None
@@ -269,10 +277,10 @@ def swing_data(db: Session, swing_id, split: str, cfg: ClubTrainConfig, tmp: Pat
     if st.exists(key):
         z = np.load(io.BytesIO(st.get_bytes(key)))
         cache = {k: z[k] for k in z.files}
-        if not set(labels) <= set(cache["frames"].tolist()):
+        if not wanted <= set(cache["frames"].tolist()):
             cache = None  # new labels on frames the cache doesn't have
     if cache is None:
-        cache = _build_cache(db, swing_id, labels, cfg, tmp)
+        cache = _build_cache(db, swing_id, {**{f: {} for f in auto}, **labels}, cfg, tmp)
         if cache is None:
             return None
         buf = io.BytesIO()
@@ -285,8 +293,13 @@ def swing_data(db: Session, swing_id, split: str, cfg: ClubTrainConfig, tmp: Pat
     angle = np.full(len(frames), np.nan)
     head = cache["pseudo_head"].astype(float).copy()
     human = np.zeros(len(frames), dtype=bool)
+    is_auto = np.zeros(len(frames), dtype=bool)
     for k, f in enumerate(frames):
         lab = labels.get(int(f))
+        if lab is None and int(f) in auto:
+            is_auto[k] = True
+            angle[k] = np.radians(auto[int(f)]) % (2 * np.pi)
+            continue
         if lab is None:
             angle[k] = line.angle[f] if line.confidence[f] >= PSEUDO_CONF else np.nan
             continue
@@ -298,7 +311,8 @@ def swing_data(db: Session, swing_id, split: str, cfg: ClubTrainConfig, tmp: Pat
         elif not lab.get("confirmed"):
             head[k] = np.nan  # the pseudo clubhead was on the tracker's (wrong) direction
     ok = np.isfinite(angle)
-    return SwingData(str(swing_id), split, cache["crops"][ok], frames[ok], angle[ok], head[ok], human[ok], line)
+    return SwingData(str(swing_id), split, cache["crops"][ok], frames[ok], angle[ok], head[ok], human[ok], line,
+                     auto=is_auto[ok])
 
 
 # --- Training ----------------------------------------------------------------------------------
@@ -355,11 +369,20 @@ def loss_fn(logits, wedge, head_t, has_head, grip_t):
     return direction + point + 0.1 * grip
 
 
+def item_weight(d: SwingData, k: int, cfg: ClubTrainConfig) -> int:
+    """Your checks > auto-accepted checks > tracker pseudo-labels."""
+    if d.human[k]:
+        return cfg.human_weight
+    if d.auto is not None and d.auto[k]:
+        return max(1, cfg.auto_weight)
+    return 1
+
+
 def _items(data: list[SwingData], cfg: ClubTrainConfig, rng: random.Random):
     items = []
     for d in data:
         for k in range(len(d.frames)):
-            items += [(d.crops[k], float(d.angle[k]), d.head[k])] * (cfg.human_weight if d.human[k] else 1)
+            items += [(d.crops[k], float(d.angle[k]), d.head[k])] * item_weight(d, k, cfg)
     if len(items) > cfg.max_samples:
         items = rng.sample(items, cfg.max_samples)
     return items

@@ -447,3 +447,8 @@ p.chip { white-space: normal; display: block; border-radius: 8px; padding: 0.35r
   .invite-link button { flex: 1 1 auto; }
   dialog.confirm .confirm-actions > button { flex: 1 1 auto; }
 }
+
+.review-list { list-style: none; padding: 0; margin: 0.5rem 0 1rem; }
+.review-list li { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+.nav-count { margin-left: 0.3rem; font-size: 0.7rem; padding: 0 0.4rem; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
+.nudge { margin: 0.25rem 0 1rem; }
