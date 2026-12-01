@@ -65,6 +65,22 @@ def run_job(job_id: uuid.UUID, type_: str, payload: dict) -> None:
             from app.review import assess_all
 
             assess_all(db, on_stage=on_stage)
+        elif type_ == jobs.JOB_IMPACT_SOUND:
+            import tempfile
+            from pathlib import Path
+
+            from app.pipeline import impact_sound
+
+            ids = ([uuid.UUID(payload["swing_id"])] if payload.get("swing_id")
+                   else impact_sound.swings_needing_sound(db))
+            for n, sid in enumerate(ids, 1):
+                on_stage(f"sound {n}/{len(ids)}")
+                with tempfile.TemporaryDirectory(prefix="hitfar-") as tmp:
+                    try:
+                        impact_sound.analyze_swing(db, sid, Path(tmp))
+                    except Exception:  # one unreadable upload never blocks the rest
+                        db.rollback()
+                        log.exception("impact sound failed for swing %s", sid)
         elif type_ == jobs.JOB_TRAIN_OUTCOMES:
             from app.outcomes.service import run_outcome_training
 

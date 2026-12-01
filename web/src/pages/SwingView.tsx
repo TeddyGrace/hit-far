@@ -399,7 +399,7 @@ export default function SwingView() {
             onSeek={seek}>
             <div ref={tagsRef} className="shot-tags">
               <OutcomeChips key={`${swing.id}:${tagsRev}`} swingId={swing.id} outcome={swing.outcome} full
-                onChange={onTagged} />
+                suggestion={swing.contact_suggestion} onChange={onTagged} />
             </div>
             <NextUntagged sessionId={swing.session_id} swingId={swing.id} />
           </Takeaway>

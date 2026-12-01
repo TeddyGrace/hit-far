@@ -204,6 +204,9 @@ class Swing(Base):
     # auto-accepted and which are unsure, plus a bulk accept from the Review page. Separate from the
     # human "events reviewed" label and from labels rows, which stay human-only.
     auto_review: Mapped[dict | None] = mapped_column(JSONB)
+    # The club-ball click found in the upload's audio (app.pipeline.impact_sound): its sound
+    # features, or why there were none. Feeds only the contact *suggestion*, never a tag or training.
+    impact_sound: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created()
 
     session: Mapped[RecordingSession] = relationship(back_populates="swings")

@@ -10,6 +10,7 @@ from app.auth import current_user, require_auth
 from app.db import get_db
 from app.models import EVENT_ORDER, EventType, Label, Metric, Model, RecordingSession, Swing, User, Video
 from app.outcomes.service import get_outcome
+from app.pipeline.impact_sound import contact_suggestion
 from app.pipeline.landmarks import CONNECTIONS
 from app.pipeline.metrics import PIPELINE_VERSION
 from app.pipeline.run import (
@@ -114,6 +115,8 @@ def swing_detail(db: Session, swing: Swing) -> SwingDetail:
         job=JobOut.model_validate(job) if job else None,
         pose=pose, events=events, events_reviewed=_is_reviewed(db, swing.id),
         outcome=get_outcome(db, swing.id),
+        contact_suggestion=contact_suggestion(db, swing, db.scalar(
+            select(RecordingSession.user_id).where(RecordingSession.id == swing.session_id))),
         metrics=[MetricOut.model_validate(m) for m in metrics],
         pipeline_version=PIPELINE_VERSION,
     )
@@ -180,10 +183,24 @@ def correct_event(swing_id: uuid.UUID, event_type: EventType, body: EventCorrect
     ))
     db.commit()
     recompute_metrics(db, swing)
+    if event_type == EventType.impact:
+        _requeue_sound(db, swing, video, body.frame_index)
     from app.training.train_events import maybe_queue_training
 
     maybe_queue_training(db)  # a fix on a reviewed swing is new event-model training data
     return swing_detail(db, swing)
+
+
+def _requeue_sound(db: Session, swing: Swing, video: Video, frame_index: int | None) -> None:
+    """A moved impact may move where the click is looked for: re-listen if the stored click is
+    missing or more than 0.15 s from the new impact."""
+    snd = swing.impact_sound or {}
+    if snd.get("status") == "no_audio" or frame_index is None or not video.fps:
+        return
+    t = (snd.get("features") or {}).get("t")
+    if t is None or abs(t - frame_index / video.fps) > 0.15:
+        jobs.enqueue_once(db, jobs.JOB_IMPACT_SOUND, {"swing_id": str(swing.id)})
+        db.commit()
 
 
 def _xy(p) -> list[float] | None:

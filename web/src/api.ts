@@ -140,8 +140,19 @@ export interface SwingDetail {
   events: SwingEvent[];
   events_reviewed: boolean;
   outcome: ShotOutcome | null;
+  /** Contact suggested from the impact sound; not a tag until the golfer taps it. */
+  contact_suggestion: ContactSuggestion | null;
   metrics: Metric[];
   pipeline_version: string;
+}
+export interface ContactSuggestion {
+  contact: Contact;
+  method: "rules" | "personal";
+  reason: string;
+  confidence: number;
+  checked: number;
+  matched: number;
+  t: number;
 }
 export interface PoseFrames {
   fps: number;

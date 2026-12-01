@@ -230,6 +230,9 @@ button.chip.outcome.on { background: var(--accent-soft); color: var(--accent); b
 button.chip.outcome.on.slice, button.chip.outcome.on.hook,
 button.chip.outcome.on.fat, button.chip.outcome.on.thin { background: var(--bad-soft); color: var(--bad); border-color: var(--bad); }
 button.chip.outcome.on.fade, button.chip.outcome.on.draw { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
+/* Contact suggested from the impact sound: dashed until the golfer taps to confirm */
+button.chip.outcome.suggested { border-style: dashed; border-color: var(--accent); color: var(--accent); }
+.suggestion-hint button.link { min-height: 44px; padding: 0 0.4rem; font-size: inherit; }
 
 /* Predictions on the swing page */
 .prediction { margin-bottom: 0.5rem; }

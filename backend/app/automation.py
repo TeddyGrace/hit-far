@@ -58,6 +58,11 @@ def queue_startup_jobs(db: Session) -> list[str]:
 
     if swings_needing_assessment(db) and jobs.enqueue_once(db, jobs.JOB_ASSESS_SWINGS, {}):
         queued.append(jobs.JOB_ASSESS_SWINGS)
+    # Impact sound (contact suggestions) for swings processed before it existed or by an older version.
+    from app.pipeline.impact_sound import swings_needing_sound
+
+    if swings_needing_sound(db) and jobs.enqueue_once(db, jobs.JOB_IMPACT_SOUND, {}):
+        queued.append(jobs.JOB_IMPACT_SOUND)
     # Club detector (stage 2): train once its data gate is met and there's new data.
     from app.training.train_club import queue_training, should_train
 

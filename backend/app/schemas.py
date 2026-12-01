@@ -180,6 +180,17 @@ class SwingVideo(VideoOut):
     playback_url: str | None
 
 
+class ContactSuggestion(BaseModel):
+    """A contact tag suggested from the impact sound. Not a tag: the golfer confirms it with a tap."""
+    contact: str  # fat solid thin
+    method: str  # rules | personal (nearest centroid on the golfer's own confirmed tags)
+    reason: str
+    confidence: float
+    checked: int  # the golfer's own contact tags on swings with a usable sound
+    matched: int  # how many of those this method got right
+    t: float  # seconds into the clip where the click is
+
+
 class SwingDetail(BaseModel):
     id: uuid.UUID
     session_id: uuid.UUID
@@ -192,6 +203,7 @@ class SwingDetail(BaseModel):
     events: list[EventOut]
     events_reviewed: bool
     outcome: ShotOutcomeOut | None
+    contact_suggestion: ContactSuggestion | None = None
     metrics: list[MetricOut]
     pipeline_version: str
 

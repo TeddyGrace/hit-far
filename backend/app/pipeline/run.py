@@ -299,6 +299,24 @@ def effective_club(db: Session, swing_id: uuid.UUID) -> club_mod.ShaftTrack | No
     return club_mod.apply_corrections(track, club_corrections(db, swing_id))
 
 
+def run_sound_stage(db: Session, swing: Swing, video: Video, workdir: Path, force: bool = False) -> None:
+    """Find the impact click in the original upload's audio (for the contact suggestion). Reuses the
+    upload already downloaded for preprocessing; never fails the swing."""
+    from app.pipeline import impact_sound
+
+    snd = swing.impact_sound
+    if not force and snd and snd.get("version") == impact_sound.VERSION:
+        return
+    raws = sorted(workdir.glob("raw*"))
+    try:
+        if raws:
+            impact_sound.analyze(db, swing, video, raws[0])
+        else:
+            impact_sound.analyze_swing(db, swing.id, workdir)
+    except Exception:
+        log.exception("impact sound stage failed for swing %s", swing.id)
+
+
 def track_club(db: Session, swing_id: uuid.UUID, on_stage: Callable[[str], None] = lambda s: None) -> None:
     """Worker job: (re)track the shaft for one existing swing, then refresh its metrics."""
     swing = db.get(Swing, swing_id)
@@ -457,6 +475,8 @@ def process_video(db: Session, video_id: uuid.UUID, force: bool = False,
         pose = load_pose(seq)
         on_stage("events")
         run_event_stage(db, swing, pose)
+        on_stage("sound")
+        run_sound_stage(db, swing, video, workdir, force=force)
         on_stage("club")
         run_club_stage(db, swing, video, workdir, pose, force=force)
         on_stage("metrics")
