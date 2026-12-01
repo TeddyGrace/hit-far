@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import jobs
-from app.auth import current_user, require_auth
+from app.auth import current_user, require_admin, require_auth
 from app.db import get_db
 from app.models import Job, JobStatus, Label, Model, ModelStatus, Swing, User
 from app.pipeline.registry import TASK_CLUB
@@ -38,7 +38,10 @@ def _active_job(db: Session, type_: str) -> Job | None:
                      .limit(1))
 
 
-@router.post("/training/events", response_model=TrainingJobOut, status_code=201)
+# Shared models (events, club) learn from every golfer and serve every golfer, so only an admin
+# trains, promotes or re-runs them.
+@router.post("/training/events", response_model=TrainingJobOut, status_code=201,
+             dependencies=[Depends(require_admin)])
 def start_event_training(body: TrainIn, db: Session = Depends(get_db)):
     if _active_job(db, jobs.JOB_TRAIN_EVENTS):
         raise HTTPException(409, "an event-model training run is already queued or running")
@@ -64,7 +67,8 @@ def club_training_status(db: Session = Depends(get_db)) -> dict:
     return data_status(db)
 
 
-@router.post("/training/club", response_model=TrainingJobOut, status_code=201)
+@router.post("/training/club", response_model=TrainingJobOut, status_code=201,
+             dependencies=[Depends(require_admin)])
 def start_club_training(db: Session = Depends(get_db)):
     from app.training.train_club import data_status, queue_training
 
@@ -90,6 +94,8 @@ def promote(model_id: uuid.UUID, db: Session = Depends(get_db), user: User = Dep
     m = db.get(Model, model_id)
     if m is None or m.user_id not in (None, user.id):
         raise HTTPException(404, "model not found")
+    if m.user_id is None and not user.is_admin:
+        raise HTTPException(403, "only an admin can change the shared models")
     same_owner = Model.user_id.is_(None) if m.user_id is None else Model.user_id == m.user_id
     for other in db.scalars(select(Model).where(Model.task == m.task, same_owner,
                                                 Model.status == ModelStatus.active)).all():
@@ -105,7 +111,7 @@ def promote(model_id: uuid.UUID, db: Session = Depends(get_db), user: User = Dep
     return visible_models(db, user)
 
 
-@router.post("/swings/redetect-events", response_model=dict)
+@router.post("/swings/redetect-events", response_model=dict, dependencies=[Depends(require_admin)])
 def redetect_all(db: Session = Depends(get_db)):
     """Queue event re-detection with the active model for every swing that has pose."""
     n = 0

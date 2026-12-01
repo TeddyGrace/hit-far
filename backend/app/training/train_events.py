@@ -22,7 +22,13 @@ from app.resources import available_cpus
 from app.models import EVENT_ORDER, Dataset, DatasetSource, Label, Model, ModelStatus, Swing
 from app.pipeline import events as rule_events
 from app.pipeline.registry import TASK_EVENTS
-from app.pipeline.run import active_event_model, effective_events, latest_pose_sequence, load_pose
+from app.pipeline.run import (
+    active_event_model,
+    effective_events,
+    handedness_for_session,
+    latest_pose_sequence,
+    load_pose,
+)
 from app.storage import get_storage
 from app.training import golfdb
 from app.training.features import FEATURE_VERSION, mirror, pose_features, resample, to_features
@@ -75,7 +81,8 @@ def reviewed_swing_ids(db: Session) -> list:
     return [sid for sid, ok in state.items() if ok]
 
 
-def user_samples(db: Session, handedness: str) -> list[Sample]:
+def user_samples(db: Session) -> list[Sample]:
+    """Reviewed swings from every golfer, each mirrored by that golfer's own hand."""
     out = []
     for i, sid in enumerate(sorted(reviewed_swing_ids(db), key=str)):
         swing = db.get(Swing, sid)
@@ -84,7 +91,7 @@ def user_samples(db: Session, handedness: str) -> list[Sample]:
         if seq is None or len(ev) < N_EVENTS:
             continue
         pose = load_pose(seq)
-        xy, vis = pose_features(pose, handedness)
+        xy, vis = pose_features(pose, handedness_for_session(db, swing.session_id))
         frames = [ev[e] for e in EVENT_ORDER]
         if frames != sorted(frames):
             continue
@@ -280,7 +287,7 @@ def run_training(db: Session, payload: dict, on_stage: Callable[[str], None] = l
     if cfg.golfdb:
         g, info = golfdb_samples(cfg, on_stage)
         samples += g
-    mine = user_samples(db, s.golfer_handedness)
+    mine = user_samples(db)
     samples += mine
     if not any(x.split == "train" for x in samples):
         raise ValueError("no training data (GolfDB disabled and no reviewed swings)")

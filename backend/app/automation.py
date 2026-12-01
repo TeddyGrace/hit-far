@@ -1,12 +1,13 @@
 """Hands-off housekeeping queued at API start-up."""
 
 import logging
+import uuid
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import jobs
-from app.models import Job, JobStatus, Model
+from app.models import Job, JobStatus, Model, PoseSequence, RecordingSession, Swing
 from app.outcomes.service import maybe_queue_training, users_with_stale_models
 from app.pipeline.registry import TASK_EVENTS
 from app.pipeline.run import swings_needing_club, swings_needing_metrics
@@ -24,6 +25,21 @@ def queue_club_retrack(db: Session) -> int:
         jobs.enqueue(db, jobs.JOB_TRACK_CLUB, {"swing_id": str(sid), "retrain_after": n == len(todo)},
                      subject_id=sid)
     return len(todo)
+
+
+def queue_handedness_change(db: Session, user_id: uuid.UUID) -> int:
+    """A golfer changed hands: re-detect events and recompute metrics for each of their swings with
+    pose (one `detect_events` job per swing; the last one retrains their outcome models)."""
+    has_pose = select(PoseSequence.swing_id).distinct()
+    ids = db.scalars(select(Swing.id).join(RecordingSession, RecordingSession.id == Swing.session_id)
+                     .where(RecordingSession.user_id == user_id, Swing.id.in_(has_pose))
+                     .order_by(Swing.created_at)).all()
+    for n, sid in enumerate(ids, 1):
+        payload: dict = {"swing_id": str(sid)}
+        if n == len(ids):
+            payload["retrain_user"] = str(user_id)
+        jobs.enqueue(db, jobs.JOB_DETECT_EVENTS, payload, subject_id=sid)
+    return len(ids)
 
 
 def queue_startup_jobs(db: Session) -> list[str]:

@@ -318,17 +318,33 @@ export interface Prediction {
   what_if: WhatIf[];
 }
 
+export type Handedness = "right" | "left";
 export interface Me {
   ok: boolean;
   username: string;
   is_admin: boolean;
+  handedness: Handedness;
+  default_handedness: Handedness;
 }
 export interface UserInfo {
   id: string;
   username: string;
   is_admin: boolean;
+  handedness: Handedness | null;
   created_at: string;
   num_sessions: number;
+}
+export interface InviteInfo {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  created_by: string | null;
+  used_at: string | null;
+  used_by: string | null;
+  status: "open" | "used" | "expired";
+}
+export interface CreatedInvite extends InviteInfo {
+  token: string;
 }
 
 export class ApiError extends Error {
@@ -349,7 +365,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-  if (res.status === 401 && !path.startsWith("/api/auth/login")) onUnauthorized();
+  if (res.status === 401 && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/invite"))
+    onUnauthorized();
   if (!res.ok) {
     let msg = res.statusText;
     try {
@@ -368,6 +385,16 @@ export const api = {
     request<Me>("POST", "/api/auth/login", { username, password }),
   logout: () => request<{ ok: boolean }>("POST", "/api/auth/logout"),
   me: () => request<Me>("GET", "/api/auth/me"),
+  setHandedness: (handedness: Handedness) =>
+    request<Me & { swings_queued: number }>("PATCH", "/api/auth/me", { handedness }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<Me>("POST", "/api/auth/password", { current_password, new_password }),
+  checkInvite: (token: string) => request<{ ok: boolean; expires_at: string }>("POST", "/api/auth/invite/check", { token }),
+  acceptInvite: (token: string, username: string, password: string) =>
+    request<Me>("POST", "/api/auth/invite/accept", { token, username, password }),
+  listInvites: () => request<InviteInfo[]>("GET", "/api/users/invites"),
+  createInvite: () => request<CreatedInvite>("POST", "/api/users/invites"),
+  revokeInvite: (id: string) => request<void>("DELETE", `/api/users/invites/${id}`),
 
   listUsers: () => request<UserInfo[]>("GET", "/api/users"),
   createUser: (body: { username: string; password: string; is_admin: boolean }) =>

@@ -23,8 +23,10 @@ from app.models import (
     Pose3DMethod,
     Pose3DSequence,
     PoseSequence,
+    RecordingSession,
     Swing,
     SwingEvent,
+    User,
     Video,
     VideoStatus,
 )
@@ -46,6 +48,17 @@ class PermanentError(Exception):
     """Failure that retrying won't fix (bad input)."""
 
 
+def handedness_for_session(db: Session, session_id: uuid.UUID) -> str:
+    """The golfer's own hand (Account page), else the deployment default GOLFER_HANDEDNESS."""
+    h = db.scalar(select(User.handedness).join(RecordingSession, RecordingSession.user_id == User.id)
+                  .where(RecordingSession.id == session_id))
+    return h or get_settings().golfer_handedness
+
+
+def session_owner(db: Session, session_id: uuid.UUID) -> uuid.UUID | None:
+    return db.scalar(select(RecordingSession.user_id).where(RecordingSession.id == session_id))
+
+
 # --- Stages ------------------------------------------------------------------------------------
 
 
@@ -59,12 +72,19 @@ def preprocess_video(db: Session, video: Video, workdir: Path) -> None:
     st.download_file(video.file_uri, raw)
 
     checksum = ingest.sha256_file(raw)
-    dup = db.scalar(select(Video).where(Video.checksum == checksum, Video.id != video.id))
+    # Duplicates are refused within one golfer's videos only; another golfer's identical clip is
+    # neither a duplicate nor named here.
+    owner = session_owner(db, video.session_id)
+    dup = db.scalar(select(Video).join(RecordingSession, RecordingSession.id == Video.session_id)
+                    .where(Video.checksum == checksum, Video.id != video.id,
+                           RecordingSession.user_id.is_(None) if owner is None
+                           else RecordingSession.user_id == owner).limit(1))
     if dup is not None:
         st.delete(video.file_uri)
-        raise PermanentError(f"duplicate of video {dup.id} (same SHA-256)")
+        raise PermanentError(f"duplicate of your video {dup.id} (same file)")
 
-    canonical = f"videos/{checksum}{ext}"
+    # Each golfer gets their own copy, so deleting one golfer's video never removes another's file.
+    canonical = f"videos/{owner}/{checksum}{ext}" if owner else f"videos/{checksum}{ext}"
     if video.file_uri != canonical:
         st.copy(video.file_uri, canonical)
         st.delete(video.file_uri)
@@ -150,7 +170,7 @@ def run_event_stage(db: Session, swing: Swing, pose: PoseData) -> None:
     rules = get_or_create_model(db, events_mod.MODEL_NAME, events_mod.MODEL_VERSION, TASK_EVENTS,
                                 notes="Rule-based baseline over the 2D pose time series (face-on)")
     model = active_event_model(db) or rules
-    handedness = get_settings().golfer_handedness
+    handedness = handedness_for_session(db, swing.session_id)
     detected = None
     if model.checkpoint_uri:
         try:
@@ -352,7 +372,7 @@ def recompute_metrics(db: Session, swing: Swing, pose: PoseData | None = None) -
         if seq is None:
             return []
         pose = load_pose(seq)
-    values = compute_metrics(pose, effective_events(db, swing.id), get_settings().golfer_handedness,
+    values = compute_metrics(pose, effective_events(db, swing.id), handedness_for_session(db, swing.session_id),
                              club=effective_club(db, swing.id))
     db.execute(delete(Metric).where(Metric.swing_id == swing.id, Metric.pipeline_version == PIPELINE_VERSION))
     rows = [

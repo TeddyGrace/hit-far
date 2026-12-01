@@ -1,8 +1,9 @@
 import { useUi } from "../components/ui";
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, Me, UserInfo } from "../api";
+import { api, CreatedInvite, InviteInfo, Me, UserInfo } from "../api";
 
-// Admin-only: add golfers, reset passwords, remove users. There is no sign-up page.
+// Admin-only: invite golfers, add them directly, reset passwords, remove users. There is no open
+// sign-up: a new golfer joins with a one-use invite link from here.
 export default function Users({ me }: { me: Me }) {
   const ui = useUi();
   const [users, setUsers] = useState<UserInfo[] | null>(null);
@@ -13,8 +14,12 @@ export default function Users({ me }: { me: Me }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const [invites, setInvites] = useState<InviteInfo[]>([]);
+  const [created, setCreated] = useState<CreatedInvite | null>(null);
+
   const load = useCallback(() => {
     api.listUsers().then(setUsers, (e) => setError((e as Error).message));
+    api.listInvites().then(setInvites, () => {});
   }, []);
   useEffect(load, [load]);
 
@@ -60,6 +65,35 @@ export default function Users({ me }: { me: Me }) {
     );
   }
 
+  const inviteUrl = (i: CreatedInvite) => `${window.location.origin}/join#${i.token}`;
+
+  async function makeInvite() {
+    setError(null);
+    setNotice(null);
+    try {
+      setCreated(await api.createInvite());
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function copyInvite(i: CreatedInvite) {
+    try {
+      await navigator.clipboard.writeText(inviteUrl(i));
+      ui.toast("Invite link copied");
+    } catch {
+      ui.toast("Couldn't copy; select the link and copy it", "error");
+    }
+  }
+
+  async function revoke(i: InviteInfo) {
+    if (await ui.confirm({ title: "Revoke this invite?", body: "The link stops working.", confirmLabel: "Revoke", danger: true })) {
+      if (created?.id === i.id) setCreated(null);
+      run(() => api.revokeInvite(i.id), "Invite revoked.");
+    }
+  }
+
   async function remove(u: UserInfo) {
     if (await ui.confirm({ title: `Delete ${u.username}?`, body: "This can't be undone.", confirmLabel: "Delete", danger: true }))
       run(() => api.deleteUser(u.id), `Deleted ${u.username}.`);
@@ -68,6 +102,54 @@ export default function Users({ me }: { me: Me }) {
   return (
     <div>
       <h1>Users</h1>
+      <section className="card invites">
+        <h2>Invite a golfer</h2>
+        <p className="small muted">
+          Makes a link that works once, for 7 days. Your friend opens it, picks a username and password, and gets their
+          own private swings. Send it to them yourself; anyone with the link can use it.
+        </p>
+        <div className="controls">
+          <button onClick={makeInvite}>Create invite link</button>
+        </div>
+        {created && (
+          <div className="invite-link">
+            <input readOnly value={inviteUrl(created)} onFocus={(e) => e.currentTarget.select()} aria-label="Invite link" />
+            <button onClick={() => copyInvite(created)}>Copy</button>
+          </div>
+        )}
+        {invites.length > 0 && (
+          <div className="table-wrap"><table className="table">
+            <thead>
+              <tr>
+                <th>Created</th>
+                <th>Status</th>
+                <th>Expires</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {invites.map((i) => (
+                <tr key={i.id}>
+                  <td>{new Date(i.created_at).toLocaleDateString()}{i.created_by && <span className="muted"> by {i.created_by}</span>}</td>
+                  <td>
+                    {i.status === "open" && <span className="chip busy">open</span>}
+                    {i.status === "used" && <span className="chip ok">joined as {i.used_by ?? "a removed user"}</span>}
+                    {i.status === "expired" && <span className="muted">expired</span>}
+                  </td>
+                  <td>{i.status === "used" ? "" : new Date(i.expires_at).toLocaleDateString()}</td>
+                  <td className="actions">
+                    {i.status === "open" && (
+                      <button className="link danger" onClick={() => revoke(i)}>Revoke</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+      </section>
+
+      <h2>Add a user directly</h2>
       <form className="card row-form" onSubmit={create}>
         <label className="grow">
           Username
@@ -97,6 +179,7 @@ export default function Users({ me }: { me: Me }) {
             <tr>
               <th>Username</th>
               <th>Role</th>
+              <th>Hand</th>
               <th>Sessions</th>
               <th>Created</th>
               <th />
@@ -112,6 +195,7 @@ export default function Users({ me }: { me: Me }) {
                     {self && <span className="muted"> (you)</span>}
                   </td>
                   <td>{u.is_admin ? <span className="chip ok">admin</span> : <span className="muted">golfer</span>}</td>
+                  <td>{u.handedness ?? <span className="muted">default</span>}</td>
                   <td className="num">{u.num_sessions}</td>
                   <td>{new Date(u.created_at).toLocaleDateString()}</td>
                   <td className="actions">

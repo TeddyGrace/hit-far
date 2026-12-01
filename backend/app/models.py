@@ -112,7 +112,24 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
     # Admins can add, reset and remove users from the web app (Users page).
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # "right" or "left"; NULL means the deployment default (GOLFER_HANDEDNESS). Set on the Account page.
+    handedness: Mapped[str | None] = mapped_column(String(5))
     created_at: Mapped[datetime] = _created()
+
+
+class Invite(Base):
+    """A one-use link an admin hands to a new golfer. Only the SHA-256 of the token is stored, so
+    a database leak can't be turned into working links."""
+
+    __tablename__ = "invites"
+
+    id: Mapped[uuid.UUID] = _pk()
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    used_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 # --- Raw capture -------------------------------------------------------------------------------
@@ -151,7 +168,8 @@ class Video(Base):
     # Browser-playable, constant-frame-rate, rotation-applied H.264 copy. All frame indices in the
     # system (pose, events) refer to frames of this proxy so the viewer and the models agree.
     proxy_uri: Mapped[str | None] = mapped_column(String(500))
-    checksum: Mapped[str | None] = mapped_column(String(64), unique=True)
+    # Duplicates are refused per golfer (in the pipeline), so two golfers may upload the same file.
+    checksum: Mapped[str | None] = mapped_column(String(64), index=True)
     camera_role: Mapped[CameraRole] = mapped_column(
         _pg_enum(CameraRole, "camera_role"), default=CameraRole.face_on, nullable=False
     )
