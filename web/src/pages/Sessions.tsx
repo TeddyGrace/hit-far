@@ -69,7 +69,21 @@ export default function Sessions() {
       {sessions === null ? (
         <p className="muted">Loading…</p>
       ) : sessions.length === 0 ? (
-        <p className="muted">No sessions yet. Create one, then upload face-on swing videos to it.</p>
+        <section className="card welcome">
+          <h2>Welcome to hit-far</h2>
+          <p className="muted small">Three steps to your first analysis:</p>
+          <ol>
+            <li>
+              Check which hand you swing with on your <Link to="/account">Account</Link> page. It starts as
+              right-handed.
+            </li>
+            <li>Make a session above (today's range visit, say), then upload face-on videos of your swings to it.</li>
+            <li>
+              Tag where each shot went with one tap. After enough tagged swings, hit-far shows what in your swing goes
+              with your misses on the Analysis page.
+            </li>
+          </ol>
+        </section>
       ) : (
         <div className="table-wrap"><table className="table">
           <thead>
