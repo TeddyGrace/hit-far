@@ -352,6 +352,18 @@ def redetect_events(db: Session, swing_id: uuid.UUID) -> None:
     run_event_stage(db, swing, pose)
     recompute_metrics(db, swing, pose)
     _assess(db, swing)
+    _relisten_if_moved(db, swing)
+
+
+def _relisten_if_moved(db: Session, swing: Swing) -> None:
+    """A re-detected impact may have moved away from the stored click; never fails the swing."""
+    from app.pipeline.impact_sound import requeue_if_moved
+
+    try:
+        requeue_if_moved(db, swing, db.get(Video, swing.video_ids[0]) if swing.video_ids else None)
+    except Exception:
+        db.rollback()
+        log.exception("impact sound re-listen check failed for swing %s", swing.id)
 
 
 def _assess(db: Session, swing: Swing) -> None:

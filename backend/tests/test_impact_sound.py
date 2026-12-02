@@ -186,3 +186,136 @@ def test_silent_upload_gets_no_suggestion(authed, fake_pose, tmp_path):  # noqa:
     with get_sessionmaker()() as db:
         assert db.get(Swing, uuid.UUID(swing_id)).impact_sound["status"] == "no_audio"
         assert snd.swings_needing_sound(db) == []  # analyzed once; not retried at every start-up
+
+
+# --- Review fixes (Dec 2) -----------------------------------------------------------------------
+
+
+def _strike(amp: float, n_s: float = 0.03) -> np.ndarray:
+    n = int(n_s * SR)
+    t = np.arange(n) / SR
+    return (amp * np.exp(-t / 0.004) * rng.standard_normal(n)).astype(np.float32)
+
+
+def test_quiet_click_just_over_the_floor_is_found():
+    # Envelope ~16-18 dB over steady noise: above MIN_SNR_DB, but noise jitters the rise, which the
+    # first version mistook for the shoulder of a bigger sound and threw away.
+    found = 0
+    for _ in range(10):
+        x = (0.01 * rng.standard_normal(3 * SR)).astype(np.float32)
+        s = _strike(0.01 * 10 ** (19 / 20))
+        x[int(1.5 * SR):int(1.5 * SR) + s.size] += s
+        hit = snd.detect_impact(x, expected_t=1.5)
+        found += hit is not None and abs(hit.t - 1.5) < 0.01 and hit.snr_db >= snd.MIN_SNR_DB
+    assert found >= 8
+
+
+def test_louder_sound_nearby_does_not_hide_the_click():
+    x = _clip("solid", at=1.2)
+    tt = np.arange(int(0.3 * SR)) / SR
+    voice = 2.0 * (np.sin(2 * np.pi * 200 * tt) + 0.5 * np.sin(2 * np.pi * 400 * tt))  # "nice shot!"
+    x[int(1.45 * SR):int(1.45 * SR) + voice.size] += voice.astype(np.float32)
+    hit = snd.detect_impact(x, expected_t=1.2)
+    assert hit is not None and abs(hit.t - 1.2) < 0.004
+
+
+def test_envelope_matches_a_plain_windowed_rms():
+    x = rng.standard_normal(SR // 3 + 17).astype(np.float32)
+    n = (len(x) - snd.WIN) // snd.HOP + 1
+    want = np.array([np.sqrt(np.mean(x[i * snd.HOP:i * snd.HOP + snd.WIN] ** 2)) for i in range(n)])
+    got = snd._envelope(x)
+    assert got.shape == want.shape and np.allclose(got, want, atol=1e-5)
+
+
+def test_quiet_unless_better_than_always_guessing_their_usual_contact():
+    # 10 of 12 tagged solid: the rules get 10 right, which is no better than always saying solid.
+    examples = ([(_feat("solid"), "solid") for _ in range(8)] + [(_feat("thin"), "solid") for _ in range(2)]
+                + [(_feat("fat"), "fat") for _ in range(2)])
+    assert sum(snd.rule_contact(f)[0] == c for f, c in examples) == 10
+    assert snd.suggest(_feat("solid"), examples) is None
+    # One more right than the majority guess is enough to speak.
+    better = examples + [(_feat("fat"), "fat")]
+    assert snd.suggest(_feat("solid"), better)["matched"] == 11
+
+
+def _processed_swing(authed, tmp_path):  # noqa: F811
+    video = _write_video(tmp_path / "swing.mp4", _clip("fat", at=IMPACT_S, dur=END_S))
+    sess, _ = _upload(authed, video.read_bytes())
+    assert worker.run_once() is True
+    return authed.get(f"/api/sessions/{sess['id']}").json()["videos"][0]["swing_id"]
+
+
+def _sound_jobs(db, sid) -> int:
+    return db.scalar(select(func.count()).select_from(Job).where(
+        Job.type == jobs.JOB_IMPACT_SOUND, Job.payload == {"swing_id": str(sid)}, Job.status == "queued"))
+
+
+def test_moved_impact_hides_the_old_click_and_relistens(authed, fake_pose, tmp_path):  # noqa: F811
+    swing_id = _processed_swing(authed, tmp_path)
+    assert authed.get(f"/api/swings/{swing_id}").json()["contact_suggestion"] is not None
+    # The golfer moves impact 1.1 s earlier: the stored click no longer belongs to it.
+    r = authed.put(f"/api/swings/{swing_id}/events/impact", json={"frame_index": int((IMPACT_S - 1.1) * FPS)})
+    assert r.status_code == 200 and r.json()["contact_suggestion"] is None
+    with get_sessionmaker()() as db:
+        assert _sound_jobs(db, uuid.UUID(swing_id)) == 1
+    assert worker.run_once() is True  # re-listen near the new impact: nothing there
+    with get_sessionmaker()() as db:
+        assert db.get(Swing, uuid.UUID(swing_id)).impact_sound["status"] == "no_click"
+
+
+def test_redetected_impact_relistens(authed, fake_pose, tmp_path):  # noqa: F811
+    from app.pipeline.run import redetect_events
+
+    swing_id = _processed_swing(authed, tmp_path)
+    sid = uuid.UUID(swing_id)
+    with get_sessionmaker()() as db:
+        swing = db.get(Swing, sid)
+        moved = dict(swing.impact_sound, features=dict(swing.impact_sound["features"], t=0.2))
+        swing.impact_sound = moved  # as if the click had been found near an older, wrong impact
+        db.commit()
+        assert _sound_jobs(db, sid) == 0
+        redetect_events(db, sid)
+        assert _sound_jobs(db, sid) == 1
+    assert authed.get(f"/api/swings/{swing_id}").json()["contact_suggestion"] is None
+
+
+def test_tag_made_with_a_suggestion_on_screen_records_it(authed, fake_pose, tmp_path):  # noqa: F811
+    swing_id = _processed_swing(authed, tmp_path)
+    url = f"/api/swings/{swing_id}/outcome"
+    r = authed.put(url, json={"contact": "fat", "suggested_contact": "fat"})
+    assert r.status_code == 200 and r.json()["suggested_contact"] == "fat"
+    # Changing contact later keeps what was shown at the first tag; other fields leave it alone.
+    assert authed.put(url, json={"contact": "solid"}).json()["suggested_contact"] == "fat"
+    assert authed.put(url, json={"shape": "hook"}).json()["suggested_contact"] == "fat"
+    # Clearing contact forgets it; a later tag with no suggestion on screen records none.
+    assert authed.put(url, json={"contact": None}).json()["suggested_contact"] is None
+    assert authed.put(url, json={"contact": "thin"}).json()["suggested_contact"] is None
+    with get_sessionmaker()() as db:
+        labels = db.scalars(select(Label).where(Label.task == OUTCOME_LABEL_TASK, Label.target_id == uuid.UUID(swing_id))
+                            .order_by(Label.created_at)).all()
+        assert labels[0].corrected_value["suggested_contact"] == "fat"
+
+
+def test_undecodable_audio_is_an_error_and_retried(authed, fake_pose, tmp_path, caplog):  # noqa: F811
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"\x00\x00\x00\x18ftypmp42" + bytes(rng.integers(0, 256, 4000, dtype=np.uint8)))
+    with pytest.raises(snd.AudioError):
+        snd.extract_audio(bad)
+
+    swing_id = _processed_swing(authed, tmp_path)
+    sid = uuid.UUID(swing_id)
+    with get_sessionmaker()() as db:
+        swing = db.get(Swing, sid)
+        video = db.get(snd.Video, swing.video_ids[0])
+        with caplog.at_level("INFO"):
+            assert snd.analyze(db, swing, video, bad)["status"] == "error"
+        assert sid in snd.swings_needing_sound(db)  # retried at the next start-up
+        assert any(f"impact sound for swing {sid}: error" in m for m in caplog.messages)
+        jobs.enqueue(db, jobs.JOB_IMPACT_SOUND, {})
+        db.commit()
+    with caplog.at_level("INFO"):
+        assert worker.run_once() is True
+    assert any("impact sound: 1 swing(s): ok 1" in m for m in caplog.messages)
+    with get_sessionmaker()() as db:
+        assert db.get(Swing, sid).impact_sound["status"] == "ok"
+        assert snd.swings_needing_sound(db) == []

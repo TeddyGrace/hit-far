@@ -61,12 +61,22 @@ def set_outcome(db: Session, swing: Swing, values: dict, from_chat: Iterable[str
     `from_chat` names the tag fields in `values` that the swing chat set from the golfer's words;
     every other field given is the golfer's own (a tap), so it stops counting as chat-set."""
     from_chat = set(from_chat)
+    values = dict(values)
+    suggested = values.pop("suggested_contact", None)
     row = db.scalar(select(ShotOutcome).where(ShotOutcome.swing_id == swing.id))
     if row is None:
         row = ShotOutcome(swing_id=swing.id, source="self")
         db.add(row)
+    was_untagged = row.contact is None
     for k, v in values.items():
         setattr(row, k, v)
+    if "contact" in values:
+        # Remember the sound's suggestion only for the tap that first sets contact while it showed;
+        # a cleared contact forgets it.
+        if values["contact"] is None:
+            row.suggested_contact = None
+        elif was_untagged:
+            row.suggested_contact = suggested if "contact" not in from_chat else None
     ai = set(row.ai_fields or [])
     for k in values:
         if k in TAG_FIELDS:
@@ -79,6 +89,8 @@ def set_outcome(db: Session, swing: Swing, values: dict, from_chat: Iterable[str
     label = dict(snapshot)
     if from_chat & set(values):
         label["from_chat"] = sorted(from_chat & set(values))
+    if row.suggested_contact is not None:
+        label["suggested_contact"] = row.suggested_contact
     db.add(Label(task=OUTCOME_LABEL_TASK, target_type="swing", target_id=swing.id, corrected_value=label))
     if all(snapshot[k] is None for k in snapshot if k != "source"):
         if row in db.new:

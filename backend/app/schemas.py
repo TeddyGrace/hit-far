@@ -79,6 +79,9 @@ class ShotOutcomeIn(BaseModel):
     shape: Shape | None = None
     start_line: StartLine | None = None
     contact: Contact | None = None
+    # The sound's contact suggestion on screen when this contact tag was made (the swing page sends
+    # it); recorded only when contact goes from untagged to tagged.
+    suggested_contact: Contact | None = None
     source: Literal["self", "launch_monitor"] | None = None
     club_path: float | None = None
     face_to_path: float | None = None
@@ -99,6 +102,7 @@ class ShotOutcomeOut(ORM):
     offline: float | None
     # Tag fields the swing chat set from the golfer's words (not a tap).
     ai_fields: list[str] | None = None
+    suggested_contact: str | None = None
     updated_at: datetime
 
 

@@ -238,6 +238,10 @@ class ShotOutcome(Base):
     # Tag fields (shape, start_line, contact) whose value the swing chat set from the golfer's words
     # rather than a tap. A tap on a field removes it from this list.
     ai_fields: Mapped[list | None] = mapped_column(JSONB)
+    # What the impact-sound suggestion said when the golfer first tagged contact with it on screen
+    # (null when none was showing). contact == suggested_contact marks a confirmed suggestion, so
+    # those tags can be told apart from independent ones. Not used for training yet.
+    suggested_contact: Mapped[str | None] = mapped_column(String(10))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False

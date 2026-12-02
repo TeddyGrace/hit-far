@@ -71,6 +71,8 @@ export interface ShotOutcome {
   offline: number | null;
   /** Tag fields the swing chat set from the golfer's words (not a tap). */
   ai_fields?: TagField[] | null;
+  /** The sound's contact suggestion on screen when contact was first tagged (null if none). */
+  suggested_contact?: Contact | null;
   updated_at: string;
 }
 export type TagField = "shape" | "start_line" | "contact";

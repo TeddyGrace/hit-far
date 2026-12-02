@@ -73,14 +73,20 @@ def run_job(job_id: uuid.UUID, type_: str, payload: dict) -> None:
 
             ids = ([uuid.UUID(payload["swing_id"])] if payload.get("swing_id")
                    else impact_sound.swings_needing_sound(db))
+            tally: dict[str, int] = {}
             for n, sid in enumerate(ids, 1):
                 on_stage(f"sound {n}/{len(ids)}")
                 with tempfile.TemporaryDirectory(prefix="hitfar-") as tmp:
                     try:
-                        impact_sound.analyze_swing(db, sid, Path(tmp))
+                        r = impact_sound.analyze_swing(db, sid, Path(tmp))
+                        status = r["status"] if r else "skipped"
                     except Exception:  # one unreadable upload never blocks the rest
                         db.rollback()
                         log.exception("impact sound failed for swing %s", sid)
+                        status = "failed"
+                tally[status] = tally.get(status, 0) + 1
+            log.info("impact sound: %d swing(s): %s", len(ids),
+                     ", ".join(f"{k} {v}" for k, v in sorted(tally.items())) or "none due")
         elif type_ == jobs.JOB_TRAIN_OUTCOMES:
             from app.outcomes.service import run_outcome_training
 

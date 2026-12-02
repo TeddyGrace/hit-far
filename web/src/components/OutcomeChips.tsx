@@ -49,6 +49,9 @@ export default function OutcomeChips({ swingId, outcome, onChange, full = false,
 
   async function set(patch: OutcomePatch) {
     const before = latest.current;
+    // Tagging contact while the sound's suggestion is on screen: record what it said, so a tag that
+    // agrees with it can be told apart from an independent one.
+    if (patch.contact && suggest && !before?.contact) patch = { ...patch, suggested_contact: suggest.contact };
     const optimistic = applyPatch(before, patch);
     latest.current = optimistic;
     setCur(optimistic);
