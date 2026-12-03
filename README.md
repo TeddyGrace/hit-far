@@ -12,7 +12,10 @@ browser ──presigned PUT──▶ bucket (raw video)
    └─ POST /complete ─▶ jobs table ─▶ worker
                                         1. preprocess: sha256 (dedupe) → H.264 CFR proxy (rotation applied,
                                            native fps kept, ≤1280px) → probe
-                                        2. swing: one swing per video (v0)
+                                        2. swing: one swing per video. A video of 6 s or more first gets a
+                                           10 fps pose pass that finds each swing; with two or more, each is
+                                           cut into a clip of its own (a child video) and queued as its own
+                                           job, so steps 3-5 run per swing unchanged
                                         3. pose: MediaPipe Pose Landmarker heavy → 2D keypoints + world
                                            landmarks (.npz artifact; pose_sequences + pose_3d_sequences rows)
                                         4. events: rule-based detector over the pose time series → swing_events
@@ -44,7 +47,7 @@ The detector is designed for **face-on** video of a single swing per clip:
 - **Address and finish:** the still periods on either side.
 - **Toe-up, mid-backswing, mid-downswing and mid-follow-through:** arm-angle crossings. The club isn't tracked yet, so these are lower-confidence proxies.
 
-A clip with no real swing produces uniformly low confidence. Trim long idle footage before uploading for best results; multi-swing clipping is on the roadmap.
+A clip with no real swing produces uniformly low confidence. A long video of a whole range session is split into one clip per swing first (`backend/app/pipeline/split.py`): a swing is the hands rising above the chest from address and crossing the body before coming down. Practice swings count as swings; delete their clips if you don't want them.
 
 ## Local development
 

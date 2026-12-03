@@ -52,6 +52,11 @@ export interface Video {
   height: number | null;
   num_frames: number | null;
   duration_s: number | null;
+  /** Set on a clip cut from a long upload (one per swing): the upload and where the clip sits in it. */
+  parent_video_id?: string | null;
+  segment_index?: number | null;
+  segment_start_s?: number | null;
+  segment_end_s?: number | null;
 }
 export const SHAPES = ["slice", "fade", "straight", "draw", "hook"] as const;
 export const START_LINES = ["left", "straight", "right"] as const;
@@ -82,6 +87,8 @@ export interface VideoWithStatus extends Video {
   job: Job | null;
   swing_id: string | null;
   outcome: ShotOutcome | null;
+  /** Swings this upload was split into (0: it is one swing, or not split yet). */
+  num_clips?: number;
 }
 export interface SessionDetail extends Session {
   videos: VideoWithStatus[];

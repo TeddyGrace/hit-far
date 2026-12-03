@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import (
     ClubTrack,
+    JobStatus,
     EventType,
     Label,
     Metric,
@@ -33,6 +34,7 @@ from app.models import (
 from app.pipeline import club as club_mod
 from app.pipeline import events as events_mod
 from app.pipeline import ingest, pose as pose_mod
+from app.pipeline import split as split_mod
 from app.pipeline.metrics import PIPELINE_VERSION, compute_metrics
 from app.pipeline.posedata import PoseData
 from app.pipeline.registry import TASK_CLUB, TASK_EVENTS, TASK_POSE_2D, get_or_create_model
@@ -107,8 +109,92 @@ def preprocess_video(db: Session, video: Video, workdir: Path) -> None:
     db.commit()
 
 
+def clips_of(db: Session, video: Video) -> list[Video]:
+    """The one-swing clips a long upload was split into, in order (empty if it wasn't split)."""
+    return list(db.scalars(select(Video).where(Video.parent_video_id == video.id)
+                           .order_by(Video.segment_index)).all())
+
+
+def has_swing(db: Session, video: Video) -> bool:
+    return db.scalar(select(Swing.id).where(Swing.video_ids.any(video.id)).limit(1)) is not None
+
+
+def split_video(db: Session, video: Video, workdir: Path,
+                on_stage: Callable[[str], None] = lambda s: None) -> list[Video]:
+    """Find the swings in a long upload and make one clip (a video row of its own) per swing.
+
+    Returns the clips, or [] when the upload holds fewer than two swings: it is then processed
+    whole, exactly as before. Only an upload with no swing yet is ever split, so videos already
+    analysed (and tagged) whole are never cut up by a reprocess.
+    """
+    if video.parent_video_id is not None or (video.duration_s or 0) < split_mod.MIN_SPLIT_DURATION_S:
+        return []
+    if has_swing(db, video):
+        return []
+    st = get_storage()
+    proxy = workdir / "proxy.mp4"
+    if not proxy.exists():
+        st.download_file(video.proxy_uri, proxy)
+
+    def progress(i: int, total: int) -> None:
+        on_stage(f"finding swings {int(100 * i / total)}%" if total else "finding swings")
+
+    on_stage("finding swings")
+    sampled = split_mod.sample_pose(proxy, progress=progress)
+    spans = split_mod.find_swings(sampled, video.duration_s or sampled.num_frames / sampled.fps)
+    log.info("video %s: %d swing(s) found", video.id, len(spans))
+    if len(spans) < 2:
+        return []
+
+    raws = sorted(workdir.glob("raw*"))
+    if raws:
+        raw = raws[0]
+    else:
+        raw = workdir / f"raw{Path(video.file_uri).suffix.lower() or '.mp4'}"
+        st.download_file(video.file_uri, raw)
+    stem = Path(video.original_filename or "video").stem
+    clips = []
+    for k, span in enumerate(spans):
+        on_stage(f"cutting swing {k + 1}/{len(spans)}")
+        out = workdir / f"clip-{k:03d}.mp4"
+        try:
+            ingest.cut_clip(raw, out, span.start_s, span.end_s - span.start_s, video.fps or 30.0)
+        except ingest.IngestError as e:
+            raise PermanentError(str(e)) from e
+        key = f"clips/{video.id}/{k:03d}.mp4"  # same key on a retry, so nothing is orphaned
+        st.upload_file(key, out, "video/mp4")
+        out.unlink(missing_ok=True)
+        clips.append(Video(
+            session_id=video.session_id, original_filename=f"{stem} swing {k + 1}", content_type="video/mp4",
+            file_uri=key, camera_role=video.camera_role, status=VideoStatus.uploaded,
+            parent_video_id=video.id, segment_index=k, segment_start_s=span.start_s, segment_end_s=span.end_s,
+        ))
+    db.add_all(clips)  # all at once, after every clip is stored
+    db.commit()
+    return clips
+
+
+def queue_clips(db: Session, clips: list[Video], force: bool = False) -> int:
+    """One process job per clip, so each swing shows its own progress and is analysed (and feeds
+    training) as soon as its job runs. Skips clips with a job waiting or running, and, unless
+    forced, clips already analysed."""
+    from app import jobs
+
+    n = 0
+    for c in clips:
+        latest = jobs.latest_for(db, c.id)
+        if latest is not None and latest.status in (JobStatus.queued, JobStatus.running):
+            continue
+        if not force and has_swing(db, c):
+            continue
+        jobs.enqueue(db, jobs.JOB_PROCESS_VIDEO, {"video_id": str(c.id), "force": force}, subject_id=c.id)
+        n += 1
+    db.commit()
+    return n
+
+
 def ensure_swing(db: Session, video: Video) -> Swing:
-    """v0: one swing per uploaded video, spanning the whole clip."""
+    """One swing per video, spanning the whole clip (a long upload is split into clips first)."""
     swing = db.scalar(select(Swing).where(Swing.video_ids.any(video.id)).order_by(Swing.created_at).limit(1))
     if swing is None:
         swing = Swing(
@@ -480,6 +566,12 @@ def process_video(db: Session, video_id: uuid.UUID, force: bool = False,
             video.error = str(e)
             db.commit()
             raise
+        if video.parent_video_id is None:
+            clips = clips_of(db, video) or split_video(db, video, workdir, on_stage)
+            if clips:
+                on_stage("queueing swings")
+                queue_clips(db, clips, force=force)
+                return
         on_stage("swing")
         swing = ensure_swing(db, video)
         on_stage("pose")

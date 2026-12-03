@@ -72,6 +72,21 @@ def make_proxy(src: Path, dst: Path) -> None:
         raise IngestError(f"ffmpeg failed: {proc.stderr.strip()[-2000:]}")
 
 
+def cut_clip(src: Path, dst: Path, start_s: float, duration_s: float, fps: float) -> None:
+    """Cut [start_s, start_s + duration_s) of an original upload into a clip of its own, keeping the
+    audio (for the impact sound) and the frame rate. Rotation is applied, so the clip's pixels are
+    upright; the clip then goes through make_proxy like any upload."""
+    cmd = [
+        ffmpeg_bin(), "-y", "-v", "error", "-ss", f"{start_s:.3f}", "-i", str(src), "-t", f"{duration_s:.3f}",
+        "-map", "0:v:0", "-map", "0:a:0?", "-fps_mode", "cfr", "-r", f"{fps:.6f}",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dst),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise IngestError(f"ffmpeg clip cut failed: {proc.stderr.strip()[-2000:]}")
+
+
 def probe(path: Path) -> ProbeResult:
     """Probe by decoding: container frame counts are unreliable for phone video."""
     cap = cv2.VideoCapture(str(path))

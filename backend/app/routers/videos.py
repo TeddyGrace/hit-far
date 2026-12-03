@@ -81,11 +81,15 @@ def reprocess(video_id: uuid.UUID, body: ReprocessIn, db: Session = Depends(get_
 @router.delete("/videos/{video_id}", status_code=204)
 def delete_video(video_id: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(current_user)):
     v = get_video_or_404(db, video_id, user)
-    keys = [k for k in (v.file_uri, v.proxy_uri) if k]
-    swings = db.scalars(select(Swing).where(Swing.video_ids.any(v.id))).all()
-    for sw in swings:
-        keys += db.scalars(select(PoseSequence.keypoint_uri).where(PoseSequence.swing_id == sw.id)).all()
-        db.delete(sw)
+    # Deleting a long upload also deletes the swing clips cut from it (their rows go by cascade).
+    clips = db.scalars(select(Video).where(Video.parent_video_id == v.id)).all()
+    keys: list[str] = []
+    for each in (v, *clips):
+        keys += [k for k in (each.file_uri, each.proxy_uri) if k]
+        swings = db.scalars(select(Swing).where(Swing.video_ids.any(each.id))).all()
+        for sw in swings:
+            keys += db.scalars(select(PoseSequence.keypoint_uri).where(PoseSequence.swing_id == sw.id)).all()
+            db.delete(sw)
     db.delete(v)
     db.commit()
     st = get_storage()

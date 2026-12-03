@@ -66,6 +66,11 @@ class VideoOut(ORM):
     height: int | None
     num_frames: int | None
     duration_s: float | None
+    # Set on a clip cut from a long upload (one per swing): the upload, and where the clip sits in it.
+    parent_video_id: uuid.UUID | None = None
+    segment_index: int | None = None
+    segment_start_s: float | None = None
+    segment_end_s: float | None = None
 
 
 Shape = Literal["slice", "fade", "straight", "draw", "hook"]
@@ -110,6 +115,7 @@ class VideoWithStatus(VideoOut):
     job: JobOut | None = None
     swing_id: uuid.UUID | None = None
     outcome: ShotOutcomeOut | None = None
+    num_clips: int = 0  # swings this upload was split into (0: it is one swing, or not done yet)
 
 
 class SessionDetail(SessionOut):

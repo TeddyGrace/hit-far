@@ -124,6 +124,7 @@ a.button {
 .table th { font-weight: 600; color: var(--muted); font-size: 0.8rem; }
 .table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .table td.actions { white-space: nowrap; text-align: right; }
+.table tr.clip-row td.stack-title { padding-left: 1.4rem; }
 .table tr.group th { background: var(--bg); color: var(--text); padding-top: 0.6rem; }
 .table tr.current td { background: var(--accent-soft); }
 

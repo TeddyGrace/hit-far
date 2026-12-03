@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import jobs
@@ -35,7 +35,8 @@ def get_session_or_404(db: Session, session_id: uuid.UUID, user: User) -> Record
 
 @router.get("", response_model=list[SessionSummary])
 def list_sessions(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    nv = select(func.count(Video.id)).where(Video.session_id == RecordingSession.id).scalar_subquery()
+    nv = select(func.count(Video.id)).where(Video.session_id == RecordingSession.id,
+                                            Video.parent_video_id.is_(None)).scalar_subquery()  # uploads
     ns = select(func.count(Swing.id)).where(Swing.session_id == RecordingSession.id).scalar_subquery()
     rows = db.execute(select(RecordingSession, nv, ns).where(RecordingSession.user_id == user.id)
                       .order_by(RecordingSession.recorded_at.desc())).all()
@@ -63,14 +64,27 @@ def get_session(session_id: uuid.UUID, db: Session = Depends(get_db), user: User
     swing_by_video = {vid: sw.id for sw in swings for vid in sw.video_ids}
     outcomes = {o.swing_id: o for o in db.scalars(
         select(ShotOutcome).where(ShotOutcome.swing_id.in_([sw.id for sw in swings]))).all()} if swings else {}
-    videos = []
+    # Uploads in upload order, each followed by the clips it was split into (in shot order), so
+    # the list (and "next swing") follows the session as it was hit.
+    clips: dict[uuid.UUID, list[Video]] = {}
     for v in s.videos:
+        if v.parent_video_id is not None:
+            clips.setdefault(v.parent_video_id, []).append(v)
+    ordered: list[Video] = []
+    for v in s.videos:
+        if v.parent_video_id is None:
+            ordered.append(v)
+            ordered += sorted(clips.pop(v.id, []), key=lambda c: c.segment_index or 0)
+    ordered += [c for cs in clips.values() for c in cs]  # never expected: parent in another session
+    videos = []
+    for v in ordered:
         job = jobs.latest_for(db, v.id)
         videos.append(VideoWithStatus(
             **VideoOut.model_validate(v).model_dump(),
             job=JobOut.model_validate(job) if job else None,
             swing_id=swing_by_video.get(v.id),
             outcome=outcomes.get(swing_by_video.get(v.id)),
+            num_clips=len([c for c in ordered if c.parent_video_id == v.id]),
         ))
     return SessionDetail(**SessionOut.model_validate(s).model_dump(), videos=videos)
 
@@ -94,8 +108,11 @@ def delete_session(session_id: uuid.UUID, db: Session = Depends(get_db), user: U
     swing_ids = [sw.id for sw in s.swings]
     if swing_ids:
         keys += db.scalars(select(PoseSequence.keypoint_uri).where(PoseSequence.swing_id.in_(swing_ids))).all()
-    db.delete(s)
+    # The database cascades the rest. (An ORM delete of the loaded videos would also try to delete
+    # swing clips the cascade from their upload has already removed.)
+    db.execute(delete(RecordingSession).where(RecordingSession.id == s.id))
     db.commit()
+    db.expunge_all()
     st = get_storage()
     for k in keys:
         try:

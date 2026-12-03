@@ -11,9 +11,18 @@ interface PendingUpload {
   error?: string;
 }
 
+/** "1:05" for a time within a long upload. */
+function clock(s: number): string {
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${sec.toString().padStart(2, "0")}`;
+}
+
 function StatusChip({ v }: { v: VideoWithStatus }) {
   const job = v.job;
   if (v.status === "failed") return <span className="chip bad">failed</span>;
+  if (v.num_clips && job?.status === "done")
+    return <span className="chip ok">{v.num_clips} swings</span>;
   if (job && (job.status === "queued" || job.status === "running")) {
     const label = job.status === "running" ? job.stage ?? "running" : "queued";
     const retry = job.attempts > 1 ? ` (attempt ${job.attempts}/${job.max_attempts})` : "";
@@ -169,7 +178,7 @@ export default function SessionDetail() {
           </select>
         </label>
         <label className="grow">
-          Swing videos (one swing per clip; record slow-mo in the phone's camera app)
+          Swing videos (one per swing, or a whole session in one video; record slow-mo in the phone's camera app)
           <input
             ref={fileInput}
             type="file"
@@ -208,12 +217,16 @@ export default function SessionDetail() {
           </thead>
           <tbody>
             {session.videos.map((v) => (
-              <tr key={v.id}>
+              <tr key={v.id} className={v.parent_video_id ? "clip-row" : undefined}>
                 <td className="stack-title">
+                  {v.parent_video_id && <span className="muted">↳ </span>}
                   {v.swing_id && v.job?.status === "done" ? (
                     <Link to={`/swings/${v.swing_id}`}>{v.original_filename}</Link>
                   ) : (
                     v.original_filename
+                  )}
+                  {v.parent_video_id && v.segment_start_s != null && (
+                    <span className="muted small"> at {clock(v.segment_start_s)}</span>
                   )}
                   {(v.error || v.job?.error) && v.job?.status !== "done" && (
                     <details className="error-details">
@@ -241,7 +254,9 @@ export default function SessionDetail() {
                   <button
                     className="link danger"
                     onClick={async () => {
-                      if (await ui.confirm({ title: `Delete ${v.original_filename ?? "this video"}?`, confirmLabel: "Delete", danger: true }))
+                      const title = `Delete ${v.original_filename ?? "this video"}?`;
+                      const body = v.num_clips ? `This also deletes the ${v.num_clips} swings cut from it, with their tags.` : undefined;
+                      if (await ui.confirm({ title, body, confirmLabel: "Delete", danger: true }))
                         act(() => api.deleteVideo(v.id));
                     }}
                   >

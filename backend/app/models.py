@@ -182,6 +182,14 @@ class Video(Base):
         _pg_enum(VideoStatus, "video_status"), default=VideoStatus.pending_upload, nullable=False
     )
     error: Mapped[str | None] = mapped_column(Text)
+    # A long upload holding several swings is split into one clip per swing: each clip is a video of
+    # its own (with this pointing at the upload) and goes through the per-swing pipeline unchanged.
+    # The upload itself then has no swing. segment_*_s are the clip's times within the upload.
+    parent_video_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("videos.id", ondelete="CASCADE"), index=True)
+    segment_index: Mapped[int | None] = mapped_column(Integer)
+    segment_start_s: Mapped[float | None] = mapped_column(Float)
+    segment_end_s: Mapped[float | None] = mapped_column(Float)
 
     session: Mapped[RecordingSession] = relationship(back_populates="videos")
 
