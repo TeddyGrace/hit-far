@@ -319,3 +319,49 @@ def test_undecodable_audio_is_an_error_and_retried(authed, fake_pose, tmp_path, 
     with get_sessionmaker()() as db:
         assert db.get(Swing, sid).impact_sound["status"] == "ok"
         assert snd.swings_needing_sound(db) == []
+
+
+# --- Models page sound card (Dec 14) ------------------------------------------------------------
+
+
+def test_method_stats_agree_with_the_suggestion():
+    personal = [(_feat("thin"), "solid") for _ in range(5)] + [(_feat("fat"), "fat") for _ in range(5)]
+    st = snd.method_stats(personal)
+    assert st["method"] == "personal" and (st["checked"], st["matched"]) == (10, 10) and not st["quiet"]
+    assert st["personal"]["rules_matched"] == 5 and st["counts"] == {"fat": 5, "solid": 5, "thin": 0}
+    few = snd.method_stats(personal[:3])
+    assert few["method"] == "rules" and few["personal"] is None and few["counts"]["solid"] == 3
+    coin = [(_feat("thin"), "fat") for _ in range(4)] + [(_feat("thin"), "solid") for _ in range(4)]
+    assert snd.method_stats(coin)["quiet"] and snd.suggest(_feat("thin"), coin) is None
+
+
+def test_sound_card_counts_tags_statuses_and_kept_suggestions(authed, fake_pose, tmp_path, monkeypatch):  # noqa: F811
+    empty = authed.get("/api/models/impact-sound").json()
+    assert empty["method"] == "rules" and empty["checked"] == 0 and empty["to_switch"] == 2 * snd.MIN_PER_CLASS
+    assert sum(empty["sound"].values()) == 0
+
+    swing_id = _processed_swing(authed, tmp_path)
+    sess, _ = _upload(authed, _write_video(tmp_path / "silent.mp4", None).read_bytes())
+    assert worker.run_once() is True
+    authed.put(f"/api/swings/{swing_id}/outcome", json={"contact": "fat", "suggested_contact": "fat"})
+
+    with get_sessionmaker()() as db:
+        before = {s.id: s.impact_sound for s in db.scalars(select(Swing)).all()}
+    s = authed.get("/api/models/impact-sound").json()
+    assert s["sound"]["found"] == 1 and s["sound"]["no_audio"] == 1
+    assert s["counts"] == {"fat": 1, "solid": 0, "thin": 0}
+    assert s["checked"] == 1 and s["matched"] == 1 and s["majority"] == 1
+    assert s["to_switch"] == 2 * snd.MIN_PER_CLASS - 1
+    assert s["shown"] == {"n": 1, "kept": 1}
+    assert "_X" not in s and "_y" not in s
+    with get_sessionmaker()() as db:  # read-only
+        assert {s.id: s.impact_sound for s in db.scalars(select(Swing)).all()} == before
+        assert _counts(db, uuid.UUID(swing_id))[2] <= 1  # only the tag's own retrain, nothing from the card
+
+    # Another golfer sees none of it.
+    from tests.test_users import _add_user, _login
+
+    _add_user(monkeypatch, "pal", "pal-password-1")
+    assert _login(authed, "pal", "pal-password-1").status_code == 200
+    theirs = authed.get("/api/models/impact-sound").json()
+    assert theirs["checked"] == 0 and sum(theirs["sound"].values()) == 0 and theirs["shown"]["n"] == 0

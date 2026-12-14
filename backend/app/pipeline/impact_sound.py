@@ -237,34 +237,54 @@ def _majority_hits(examples: list[tuple[dict, str]]) -> int:
     return max((sum(1 for _, k in examples if k == c) for c in CONTACTS), default=0)
 
 
-def suggest(features: dict, examples: list[tuple[dict, str]]) -> dict | None:
-    """The suggestion for one click, given the golfer's confirmed examples (possibly none).
+def method_stats(examples: list[tuple[dict, str]]) -> dict:
+    """Which method suggest() uses for this golfer's confirmed examples, and how it scores.
 
-    A method only counts as good once it beats both a coin flip and always guessing the golfer's
-    most common contact: with mostly solid tags, 80% right is worse than always saying solid."""
-    contact, reason = rule_contact(features)
-    rule_hits = sum(rule_contact(f)[0] == c for f, c in examples)
-    out = {"contact": contact, "method": "rules", "reason": reason, "confidence": RULES_CONFIDENCE,
-           "checked": len(examples), "matched": rule_hits}
+    The one place the choice is made, so the swing page and the Models page always agree:
+    * rules: the sound rules, scored on every confirmed example;
+    * personal: the nearest-centroid model on their own swings, used once at least two contact
+      types have MIN_PER_CLASS confirmed tags and its leave-one-out score beats both the rules and
+      always guessing their most common contact on those same swings.
+    `quiet` is True when the chosen method is no better than a coin flip or the majority guess (with
+    MIN_CHECKED or more tags), so no suggestion is shown at all. `_X`/`_y` are the personal model's
+    training data (not for display)."""
     counts = {c: sum(1 for _, k in examples if k == c) for c in CONTACTS}
+    rule_hits = sum(rule_contact(f)[0] == c for f, c in examples)
+    st = {"counts": counts, "method": "rules", "checked": len(examples), "matched": rule_hits,
+          "majority": _majority_hits(examples), "rules_matched": rule_hits, "personal": None}
     kept = [(f, c) for f, c in examples if counts[c] >= MIN_PER_CLASS]
     if len({c for _, c in kept}) >= 2:
         X = np.stack([_vec(f) for f, _ in kept])
         y = [c for _, c in kept]
         loo = sum(_nearest_centroid(np.delete(X, i, 0), y[:i] + y[i + 1:], X[i]) == y[i] for i in range(len(y)))
         rule_kept = sum(rule_contact(f)[0] == c for f, c in kept)
+        st["personal"] = {"checked": len(y), "matched": int(loo), "rules_matched": int(rule_kept),
+                          "majority": _majority_hits(kept)}
         if loo > rule_kept and loo > _majority_hits(kept):
-            pc = _nearest_centroid(X, y, _vec(features))
-            out = {"contact": pc, "method": "personal",
-                   "reason": f"it sounded most like your own {pc} shots",
-                   "confidence": round(loo / len(y), 2), "checked": len(y), "matched": int(loo)}
-    if out["method"] == "rules" and examples:
-        out["confidence"] = round(rule_hits / len(examples), 2) if len(examples) >= MIN_CHECKED else RULES_CONFIDENCE
-    if out["checked"] >= MIN_CHECKED:
-        considered = kept if out["method"] == "personal" else examples
-        if out["matched"] <= max(out["checked"] / 2, _majority_hits(considered)):
-            return None  # no better than a coin flip or always guessing their usual contact: say nothing
-    return out
+            st.update(method="personal", checked=len(y), matched=int(loo), majority=_majority_hits(kept), _X=X, _y=y)
+    st["quiet"] = st["checked"] >= MIN_CHECKED and st["matched"] <= max(st["checked"] / 2, st["majority"])
+    return st
+
+
+def suggest(features: dict, examples: list[tuple[dict, str]]) -> dict | None:
+    """The suggestion for one click, given the golfer's confirmed examples (possibly none).
+
+    A method only counts as good once it beats both a coin flip and always guessing the golfer's
+    most common contact: with mostly solid tags, 80% right is worse than always saying solid."""
+    st = method_stats(examples)
+    if st["quiet"]:
+        return None  # no better than a coin flip or always guessing their usual contact: say nothing
+    if st["method"] == "personal":
+        pc = _nearest_centroid(st["_X"], st["_y"], _vec(features))
+        return {"contact": pc, "method": "personal", "reason": f"it sounded most like your own {pc} shots",
+                "confidence": round(st["matched"] / st["checked"], 2), "checked": st["checked"],
+                "matched": st["matched"]}
+    contact, reason = rule_contact(features)
+    confidence = RULES_CONFIDENCE
+    if examples and len(examples) >= MIN_CHECKED:
+        confidence = round(st["matched"] / len(examples), 2)
+    return {"contact": contact, "method": "rules", "reason": reason, "confidence": confidence,
+            "checked": st["checked"], "matched": st["matched"]}
 
 
 def contact_suggestion(db: Session, swing: Swing, user_id: uuid.UUID | None) -> dict | None:
@@ -283,6 +303,45 @@ def contact_suggestion(db: Session, swing: Swing, user_id: uuid.UUID | None) -> 
     if s is not None:
         s["t"] = snd["features"]["t"]
     return s
+
+
+def sound_summary(db: Session, user_id: uuid.UUID) -> dict:
+    """The Models page's impact-sound card for one golfer. Read-only: the same numbers suggest() uses
+    (via method_stats), the sound status of each of their swings, and how often a suggestion that was
+    on screen when they tagged contact matched the tag they kept."""
+    st = method_stats(confirmed_examples(db, user_id))
+    st.pop("_X", None)
+    st.pop("_y", None)
+    counts = st["counts"]
+    ready = sorted((c for c in CONTACTS if counts[c] >= MIN_PER_CLASS))
+    # Tags still needed before the learned model can be tried: fill the two closest contact types.
+    closest = sorted(CONTACTS, key=lambda c: -counts[c])[:2]
+    st["to_switch"] = sum(max(0, MIN_PER_CLASS - counts[c]) for c in closest)
+    st["ready_types"] = ready
+    st["min_per_class"] = MIN_PER_CLASS
+    st["min_checked"] = MIN_CHECKED
+
+    statuses = db.scalars(
+        select(Swing.impact_sound).join(RecordingSession, RecordingSession.id == Swing.session_id)
+        .where(RecordingSession.user_id == user_id)
+    ).all()
+    sound = {"found": 0, "no_click": 0, "no_audio": 0, "error": 0, "pending": 0}
+    for s in statuses:
+        status = (s or {}).get("status")
+        key = {"ok": "found", "no_click": "no_click", "no_audio": "no_audio", "error": "error"}.get(status, "pending")
+        sound[key] += 1
+    st["sound"] = sound
+
+    rows = db.execute(
+        select(ShotOutcome.contact, ShotOutcome.suggested_contact, ShotOutcome.ai_fields)
+        .join(Swing, Swing.id == ShotOutcome.swing_id)
+        .join(RecordingSession, RecordingSession.id == Swing.session_id)
+        .where(RecordingSession.user_id == user_id, ShotOutcome.suggested_contact.is_not(None),
+               ShotOutcome.contact.is_not(None))
+    ).all()
+    shown = [(c, sug) for c, sug, ai in rows if "contact" not in (ai or [])]
+    st["shown"] = {"n": len(shown), "kept": sum(1 for c, sug in shown if c == sug)}
+    return st
 
 
 # --- Pipeline stage -----------------------------------------------------------------------------
