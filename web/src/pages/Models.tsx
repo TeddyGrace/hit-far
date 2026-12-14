@@ -1,6 +1,6 @@
 import { useUi } from "../components/ui";
 import { useCallback, useEffect, useState } from "react";
-import { api, ClubTrainingStatus, EvalResult, Me, ModelInfo, TrainingJob } from "../api";
+import { api, ClubTrainingStatus, CONTACTS, EvalResult, ImpactSoundSummary, Me, ModelInfo, TrainingJob } from "../api";
 
 const pct = (r?: EvalResult) => (r && r.pce != null ? `${(r.pce * 100).toFixed(1)}%` : "—");
 
@@ -132,6 +132,75 @@ function EvalSummary({ m }: { m: ModelInfo }) {
   );
 }
 
+const share = (a: number, b: number) => (b ? `${Math.round((100 * a) / b)}%` : "—");
+
+/** Impact sound: which method suggests contact, the tags it learns from, and how often it is right. */
+function SoundCard({ s }: { s: ImpactSoundSummary }) {
+  const usual = CONTACTS.reduce((a, c) => (s.counts[c] > s.counts[a] ? c : a), CONTACTS[0]);
+  const snd = s.sound;
+  const p = s.personal;
+  let switchLine: string;
+  if (s.method === "personal" && p)
+    switchLine = `Using the model learned from your tags: it matched ${p.matched} of ${p.checked} vs the rules' ${p.rules_matched}.`;
+  else if (p)
+    switchLine = `Enough tags to try the learned model, but it matched ${p.matched} of ${p.checked} vs the rules' ${p.rules_matched} and always-${usual}'s ${p.majority}, so the rules stay on.`;
+  else
+    switchLine = `${s.to_switch} more confirmed tag${s.to_switch === 1 ? "" : "s"} before the learned model can be tried (${s.min_per_class} each in two contact types).`;
+  return (
+    <section className="card">
+      <h2>Impact sound</h2>
+      <p className="small muted">
+        Suggests fat, solid or thin contact from the club-ball click when you tag a swing. It starts with simple sound
+        rules and switches to a model learned from your own confirmed contact tags once two contact types have{" "}
+        {s.min_per_class} each and the model matches your tags better than the rules. Your tag always wins, and a
+        suggestion is never used for training until you confirm it.
+      </p>
+      <div className="status-line">
+        <span className={`chip ${s.method === "personal" ? "ok" : ""}`}>
+          {s.method === "personal" ? "Learned from your tags" : "Sound rules"}
+        </span>
+        {s.quiet && <span className="chip busy">Not suggesting</span>}
+      </div>
+      {CONTACTS.map((c) => (
+        <div className="progress-row" key={c}>
+          <span className="small">{c}</span>
+          <span className="bar" role="img" aria-label={`${s.counts[c]} of ${s.min_per_class} confirmed ${c} tags`}>
+            <span style={{ width: `${Math.min(100, (100 * s.counts[c]) / s.min_per_class)}%` }} />
+          </span>
+          <span className="small">
+            {s.counts[c]}
+            {s.counts[c] < s.min_per_class ? ` / ${s.min_per_class}` : " ✓"}
+          </span>
+        </div>
+      ))}
+      <p className="small">{switchLine}</p>
+      <p className="small">
+        {s.checked === 0 ? (
+          <span className="muted">No confirmed contact tags on swings with a usable click yet.</span>
+        ) : (
+          <>
+            Right on <strong>{s.matched} of {s.checked}</strong> of your confirmed tags ({share(s.matched, s.checked)})
+            · always guessing {usual}: {s.majority} of {s.checked} ({share(s.majority, s.checked)}).
+            {s.quiet && " That's no better than a coin flip or always guessing, so no suggestions are shown for now."}
+            {!s.quiet && s.checked < s.min_checked && ` Under ${s.min_checked} tags this is a rough guess.`}
+          </>
+        )}
+      </p>
+      {s.shown.n > 0 && (
+        <p className="small">
+          When a suggestion was on screen as you tagged, you kept it {s.shown.kept} of {s.shown.n} times (
+          {share(s.shown.kept, s.shown.n)}).
+        </p>
+      )}
+      <p className="small muted">
+        Your swings: {snd.found} with a click found · {snd.no_click} no click found · {snd.no_audio} no audio
+        {snd.pending > 0 && ` · ${snd.pending} not checked yet`}
+        {snd.error > 0 && ` · ${snd.error} couldn't be read (retried at start-up)`}
+      </p>
+    </section>
+  );
+}
+
 export default function Models({ me }: { me: Me }) {
   const admin = me.is_admin;
   const ui = useUi();
@@ -139,6 +208,7 @@ export default function Models({ me }: { me: Me }) {
   const [runs, setRuns] = useState<TrainingJob[]>([]);
   const [reviewed, setReviewed] = useState<number | null>(null);
   const [clubStatus, setClubStatus] = useState<ClubTrainingStatus | null>(null);
+  const [sound, setSound] = useState<ImpactSoundSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
 
@@ -147,6 +217,7 @@ export default function Models({ me }: { me: Me }) {
     api.trainingJobs().then(setRuns, () => {});
     api.trainingStatus().then((s) => setReviewed(s.reviewed_swings), () => {});
     api.clubTrainingStatus().then(setClubStatus, () => {});
+    api.impactSoundSummary().then(setSound, () => {});
   }, []);
   useEffect(load, [load]);
 
@@ -239,6 +310,8 @@ export default function Models({ me }: { me: Me }) {
         </div>}
         <RunsTable runs={clubRuns} />
       </section>
+
+      {sound && <SoundCard s={sound} />}
 
       <p className="muted small">
         Every pose, event and diagnosis output records the model that produced it. Promoting a model makes it active

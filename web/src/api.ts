@@ -197,6 +197,24 @@ export interface ClubTrainingStatus {
   needs: string[];
 }
 
+/** Impact-sound card on the Models page (GET /api/models/impact-sound). */
+export interface ImpactSoundSummary {
+  method: "rules" | "personal";
+  counts: Record<Contact, number>; // confirmed contact tags on swings with a usable click
+  checked: number; // tags the current method is scored on
+  matched: number; // of those, how many it got right
+  majority: number; // how many "always your most common contact" gets right on the same tags
+  rules_matched: number;
+  personal: { checked: number; matched: number; rules_matched: number; majority: number } | null;
+  quiet: boolean; // no better than a coin flip or the majority guess: no suggestions shown
+  to_switch: number; // more tags before the learned model can be tried
+  ready_types: Contact[];
+  min_per_class: number;
+  min_checked: number;
+  sound: { found: number; no_click: number; no_audio: number; error: number; pending: number };
+  shown: { n: number; kept: number }; // suggestions on screen when you tagged, and how many you kept
+}
+
 export type Verdict = "confirmed" | "rejected" | "unsure";
 export type Labeler = "self" | "instructor";
 
@@ -495,6 +513,7 @@ export const api = {
   startEventTraining: (epochs = 40) => request<TrainingJob>("POST", "/api/training/events", { epochs }),
   trainingJobs: () => request<TrainingJob[]>("GET", "/api/training/jobs"),
   trainingStatus: () => request<{ reviewed_swings: number }>("GET", "/api/training/status"),
+  impactSoundSummary: () => request<ImpactSoundSummary>("GET", "/api/models/impact-sound"),
   clubTrainingStatus: () => request<ClubTrainingStatus>("GET", "/api/training/club/status"),
   startClubTraining: () => request<TrainingJob>("POST", "/api/training/club"),
   promoteModel: (id: string) => request<ModelInfo[]>("POST", `/api/models/${id}/promote`),
